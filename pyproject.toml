@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "freeze"
+version = "0.1.0"
+description = "Reimplementation of FreeZe (Caraffa et al., ECCV 2024): training-free zero-shot 6D pose estimation from a CAD model and one RGB-D image"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+# torch and torchvision are not listed: install the CUDA build that matches your machine
+# first (setup.sh uses the one already in a PyTorch image; environment.yml pins one).
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "trimesh>=4.0",
+    "pyrender>=0.1.45",
+    "opencv-python-headless>=4.8",
+    "pillow>=10",
+    "torchgeometry==0.1.2",   # imported by GeDi
+    "remotezip>=0.12",        # scripts/download.py: one scene out of a remote zip
+    "gdown>=5.0",             # scripts/download.py: GeDi checkpoint
+]
+
+[project.optional-dependencies]
+# SAM-6D's Instance Segmentation Model (third_party/SAM-6D)
+sam6d = [
+    "hydra-core>=1.3",
+    "omegaconf>=2.3",
+    "pytorch-lightning>=2.0",
+    "pycocotools>=2.0.7",
+    "ruamel.yaml>=0.17",
+    "tqdm>=4.65",
+]
+dev = ["pytest>=8"]
+
+[tool.setuptools]
+packages = ["freeze"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,121 @@
+"""Estimate the 6D pose of one CAD model in one RGB-D image.
+
+    python run.py                                  # the downloaded example, SAM-6D masks
+    python run.py --mask gt                        # same, with the ground-truth mask
+    python run.py --obj 0 --scene 000012 --image 0 --features visual
+
+The offline stage (object features) runs once per object and is cached under cache/.
+Outputs go to outputs/<scene>_<image>_obj<id>/: pose.json, overlay.png and trace.npz (the
+matches, RANSAC hypotheses and ICP iterates that scripts/export_registration.py reads).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from freeze.config import ROOT, Config
+from freeze.data import load_gt, load_object, load_scene_image
+from freeze.geometry import add_metric, pose_error
+from freeze.offline import load_or_build
+from freeze.pipeline import Models, estimate_pose
+from freeze.visualize import overlay
+
+
+def parse() -> tuple[argparse.Namespace, Config]:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--dataset", default=str(ROOT / "data" / "ipd"), help="BOP dataset root")
+    p.add_argument("--split", default="val")
+    p.add_argument("--obj", type=int, default=0)
+    p.add_argument("--scene", default="000012")
+    p.add_argument("--image", type=int, default=0)
+    p.add_argument("--camera", default="photoneo", help="BOP camera suffix ('' for single-camera datasets)")
+    p.add_argument("--mask", choices=["sam6d", "gt"], default="sam6d")
+    p.add_argument("--rank", type=int, default=0, help="which detection (by score) or GT instance (by visibility)")
+    p.add_argument("--features", choices=["fused", "visual", "geometric"], default="fused")
+    p.add_argument("--dino", default="dinov2_vitg14")
+    p.add_argument("--views", type=int, default=162, choices=[12, 42, 162, 642])
+    p.add_argument("--device", default="cuda")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--cache", default=str(ROOT / "cache"))
+    p.add_argument("--out", default=str(ROOT / "outputs"))
+    a = p.parse_args()
+    cfg = Config(features=a.features, dino_model=a.dino, n_views=a.views, device=a.device, seed=a.seed)
+    return a, cfg
+
+
+def main() -> None:
+    a, cfg = parse()
+    dataset = Path(a.dataset)
+    obj = load_object(dataset / "models", a.obj)
+    scene = load_scene_image(dataset / a.split / a.scene, a.image, a.camera)
+    gts = load_gt(scene, a.obj)
+    models = Models(cfg)
+    t_start = time.time()
+
+    feats = load_or_build(obj, cfg, Path(a.cache) / dataset.name, models.dino, models.gedi)
+
+    if a.mask == "gt":
+        from freeze.segmentation import gt_mask
+        if not gts:
+            raise SystemExit("no ground truth for this object in this image")
+        det = gt_mask(gts, a.rank)
+    else:
+        from freeze.segmentation import Sam6dSegmenter, render_ism_templates
+        tpl = render_ism_templates(obj, Path(a.cache) / dataset.name / f"ism_templates_obj_{a.obj:06d}")
+        dets = Sam6dSegmenter(cfg.device)(obj, scene, tpl)
+        if not dets:
+            raise SystemExit("SAM-6D returned no detection")
+        det = dets[a.rank]
+    print(f"[segment] mask with {int(det.mask.sum())} px, score {det.score:.3f}")
+
+    res = estimate_pose(scene, det.mask, feats, cfg, models)
+    total = time.time() - t_start
+    print(f"[ransac ] {res.ransac.trials} trials, best {res.ransac.best.inliers}/{len(res.matches)} inliers")
+    print(f"[icp    ] {len(res.icp.iterates)} iterations, fitness {res.icp.fitness:.2f}, rmse {res.icp.rmse * 1e3:.2f} mm")
+    np.set_printoptions(precision=4, suppress=True)
+    print("[pose   ] model -> camera (metres):\n", res.T)
+
+    report = {"object": a.obj, "scene": a.scene, "image": a.image, "camera": a.camera, "mask": a.mask,
+              "features": cfg.features, "T_model_to_camera_m": res.T.tolist(), "T_ransac_m": res.T_ransac.tolist(),
+              "ransac": {"trials": res.ransac.trials, "inliers": res.ransac.best.inliers, "matches": len(res.matches)},
+              "icp": {"iterations": len(res.icp.iterates), "fitness": res.icp.fitness, "rmse_m": res.icp.rmse},
+              "timings_s": {**{k: round(v, 2) for k, v in res.timings.items()}, "total_incl_offline": round(total, 2)},
+              "config": cfg.to_dict()}
+
+    T_gt = None
+    if gts:  # one-image sanity check against the closest ground-truth instance, not an evaluation
+        g = min(gts, key=lambda g: np.linalg.norm(g["T"][:3, 3] - res.T[:3, 3]))
+        T_gt = g["T"]
+        sym = bool(obj.info.get("symmetries_discrete") or obj.info.get("symmetries_continuous"))
+        rot, tra = pose_error(res.T, T_gt)
+        add = add_metric(res.T, T_gt, feats.points, symmetric=sym)
+        report["sanity_check_vs_gt"] = {"gt_instance": g["index"], "rot_err_deg": round(rot, 2),
+                                        "trans_err_mm": round(tra, 2), "add_mm": round(add * 1e3, 2),
+                                        "add_over_diameter": round(add / obj.diameter, 3), "add_s": sym}
+        print(f"[check  ] vs GT instance {g['index']}: {rot:.1f} deg, {tra:.1f} mm, "
+              f"ADD{'-S' if sym else ''} {add / obj.diameter:.1%} of the diameter")
+
+    out = Path(a.out) / f"{a.scene}_{a.image:06d}_obj{a.obj:06d}"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "pose.json").write_text(json.dumps(report, indent=2))
+    Image.fromarray(overlay(scene.rgb, scene.K, feats.points, res.T, obj.diameter, det.mask, T_gt)).save(out / "overlay.png")
+    hist = res.ransac.history
+    np.savez_compressed(
+        out / "trace.npz", model_points=feats.points, scene_points=res.scene_points, matches=res.matches,
+        ransac_inliers=res.ransac.inliers, ransac_T=np.array([h.T for h in hist]),
+        ransac_trial=np.array([h.trial for h in hist]), ransac_count=np.array([h.inliers for h in hist]),
+        ransac_best_trial=res.ransac.best.trial, ransac_refit=res.T_ransac,
+        icp=np.array(res.icp.iterates).reshape(-1, 4, 4), final=res.T,
+        meta=np.array([json.dumps({"scene": f"ipd/{a.split}/{a.scene}/{a.image:06d}/{a.camera}",
+                                   "object": f"obj_{a.obj:06d}"})]))
+    print(f"[output ] {out}")
+
+
+if __name__ == "__main__":
+    main()

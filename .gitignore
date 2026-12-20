@@ -1,0 +1,15 @@
+# downloaded or generated, never committed
+data/
+checkpoints/
+cache/
+outputs/
+build/
+.gl_platform
+
+# python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ipynb_checkpoints/
