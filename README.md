@@ -38,7 +38,9 @@ python scripts/download.py scene --scene 000006 && python run.py --obj 1 --scene
 python scripts/export_registration.py outputs/000012_000000_obj000000/trace.npz   # JSON for a visualisation
 ```
 
-**Hardware.** The full pipeline holds DINOv2 ViT-g, SAM ViT-H and SAM-6D's DINOv2 ViT-L in GPU memory at the same time, so a 24 GB GPU (RTX 3090 or 4090, A5000, L4 or larger) is the intended target. Tested on: *no GPU run yet; this line will give the GPU and its VRAM after the first run.*
+**Hardware.** The full pipeline holds DINOv2 ViT-g, SAM ViT-H and SAM-6D's DINOv2 ViT-L in GPU memory at the same time, so a 24 GB GPU (RTX 3090 or 4090, A5000, L4 or larger) is the intended target. Full configuration tested on: *not yet; this line will give the GPU and its VRAM after the first run.*
+
+A reduced configuration also runs on a 6 GB laptop GPU, Windows included: `python run.py --mask gt --dino dinov2_vits14`. GeDi's compiled ops are not needed for it; without them a PyTorch version of the four ops is used (`freeze/pointnet2_torch.py`). That is how the checks under [Tests](#tests) were run.
 
 ## What is implemented
 
@@ -47,7 +49,7 @@ python scripts/export_registration.py outputs/000012_000000_obj000000/trace.npz 
 | Sample 5K points on the CAD surface | `freeze/offline.py` | paper: N = 5K |
 | Render the model, lift DINOv2 ViT-g features to the points, average over views | `freeze/render.py`, `freeze/offline.py` | 162 views on an icosphere (ours: the paper does not give the number) |
 | PCA to 64-d | `freeze/visual.py` | paper: 64-d. Fitted on the object's features and reused for the scene (ours: the paper does not say what it is fitted on) |
-| Multi-scale GeDi: 32-d at 0.3 and 0.4 of the diameter, concatenated | `freeze/geometric.py` | GeDi's own network and local reference frame from the submodule, 3DMatch checkpoint. The neighbour search uses a SciPy KD-tree instead of Open3D's ML ops, so any PyTorch version works |
+| Multi-scale GeDi: 32-d at 0.3 and 0.4 of the diameter, concatenated | `freeze/geometric.py` | GeDi's own network and local reference frame from the submodule, 3DMatch checkpoint. The neighbour search uses a SciPy KD-tree instead of Open3D's ML ops, so any PyTorch version works. PointNet++ ops: the compiled CUDA build when present, else `freeze/pointnet2_torch.py` |
 | L2-balanced fusion to 128-d | `freeze/fusion.py` | each modality L2-normalised, then concatenated |
 | Segmentation with SAM-6D's Instance Segmentation Model | `freeze/segmentation.py` | one of the paper's two mask sources. Templates are rendered with pyrender instead of BlenderProc, at SAM-6D's own 42 camera poses |
 | 1K target points from the masked depth | `freeze/pipeline.py` | paper: M = 1K. Points farther than half a diameter from the median are dropped (ours, from the competition code) |
@@ -97,7 +99,15 @@ Data, checkpoints, caches and outputs are downloaded or generated, never committ
 python -m pytest -q
 ```
 
-The tests run on CPU. They cover the geometry helpers, RANSAC and ICP on synthetic data with known poses, fusion, the export format, and the GeDi wrapper (GeDi's CUDA ops stubbed out, the real 3DMatch checkpoint loaded). They do not run the pretrained networks end to end.
+The default tests take about 15 seconds and cover the geometry helpers, RANSAC and ICP on data with known poses, fusion, the export format, the PyTorch PointNet++ ops against the CUDA kernels' definitions, and GeDi with its real checkpoint. GeDi descriptors must not change under a rigid motion: the median cosine similarity between a point's descriptor before and after one is 1.000, against 0.52 between different points. With the compiled ops installed, one more test checks that both versions of the ops agree.
+
+```bash
+FREEZE_E2E=1 python -m pytest -q tests/test_synthetic_e2e.py   # about 2 minutes on a laptop GPU
+```
+
+This opt-in test renders the CAD model at known poses and recovers them with each feature mode. It shows that the two sides of the pipeline agree on frames, units, crops, the PCA and the solver. It says nothing about real images.
+
+**Checks on real data so far** (RTX 3060 Laptop, 6 GB; DINOv2 ViT-S in place of ViT-g; ground-truth masks; the five most visible instances of object 0 in the example image). An estimate counts as correct when its ADD error is under 10% of the object's diameter. Fused features gave 3 of 5, geometric features alone 3 of 5 (not the same three), visual features alone 2 of 5. Every miss was a large rotation error, mostly a 180 degree flip that keeps the visible face in place. Five instances in one image with a smaller backbone is a smoke test, not an evaluation.
 
 ## Credits
 

@@ -14,6 +14,8 @@ object's diameter, 32-d each, and concatenated into one 64-d descriptor.
 from __future__ import annotations
 
 import importlib
+import importlib.util
+import os
 import sys
 import types
 
@@ -27,9 +29,31 @@ GEDI_DIR = THIRD_PARTY / "gedi"
 GEDI_CKPT = CHECKPOINTS / "gedi" / "chkpts" / "3dmatch" / "chkpt.tar"
 
 
+POINTNET2_SRC = GEDI_DIR / "backbones" / "pointnet2_ops_lib" / "pointnet2_ops"
+
+
+def pointnet2_backend() -> str:
+    """'cuda' if the compiled pointnet2 ops are installed, else 'torch' (freeze/pointnet2_torch.py).
+    FREEZE_POINTNET2=torch forces the PyTorch version."""
+    if os.environ.get("FREEZE_POINTNET2") == "torch":
+        return "torch"
+    if "pointnet2_ops" in sys.modules and not hasattr(sys.modules["pointnet2_ops"], "__file__"):
+        return "torch"  # our own stand-in package, installed by _import_gedi
+    try:
+        found = importlib.util.find_spec("pointnet2_ops._ext") is not None
+    except ModuleNotFoundError:  # pointnet2_ops itself is not installed
+        found = False
+    return "cuda" if found else "torch"
+
+
 def _import_gedi():
-    """Import third_party/gedi/gedi.py. Its top-level `import open3d.ml.torch` is only used by
-    the compute() loop we replace, so a stub is installed when that import is unavailable."""
+    """Import third_party/gedi/gedi.py.
+
+    Its top-level `import open3d.ml.torch` is only used by the compute() loop replaced here, so a
+    stub is installed when that import is unavailable. Without the compiled pointnet2 ops, the
+    package's Python sources are used from the submodule with the ops from pointnet2_torch."""
+    if "gedi" in sys.modules:
+        return sys.modules["gedi"]
     try:
         importlib.import_module("open3d.ml.torch")
     except Exception:
@@ -37,6 +61,14 @@ def _import_gedi():
             sys.modules[name] = types.ModuleType(name)
         sys.modules["open3d"].ml = sys.modules["open3d.ml"]
         sys.modules["open3d.ml"].torch = sys.modules["open3d.ml.torch"]
+    if pointnet2_backend() == "torch":
+        from . import pointnet2_torch
+
+        pkg = types.ModuleType("pointnet2_ops")
+        pkg.__path__ = [str(POINTNET2_SRC)]
+        pkg.pointnet2_utils = pointnet2_torch
+        sys.modules["pointnet2_ops"] = pkg
+        sys.modules["pointnet2_ops.pointnet2_utils"] = pointnet2_torch
     if str(GEDI_DIR) not in sys.path:
         sys.path.insert(0, str(GEDI_DIR))
     return importlib.import_module("gedi")
@@ -46,6 +78,7 @@ class GeDiFeatures:
     def __init__(self, radii=(0.3, 0.4), dim: int = 32, lrf_points: int = 4000, patch_points: int = 512,
                  batch: int = 500, device: str = "cuda", checkpoint=GEDI_CKPT, seed: int = 0):
         gedi = _import_gedi()
+        self.backend = pointnet2_backend()
         self._LRF = gedi.LRF
         self.device = torch.device(device if torch.cuda.is_available() else "cpu")
         self.net = gedi.PointNet2Feature(dim=dim)
@@ -66,7 +99,7 @@ class GeDiFeatures:
         np.random.seed(self.seed)  # GeDi's LRF subsamples with np.random
         lrf = self._LRF(samples_per_patch=self.patch_points, r_lrf=radius, device="cpu")
         tree = cKDTree(support)
-        neighbours = tree.query_ball_point(pts, radius)
+        neighbours = tree.query_ball_point(pts, radius, return_sorted=True)
         out = np.empty((len(pts), self.dim), np.float32)
         for b0 in range(0, len(pts), self.batch):
             b1 = min(b0 + self.batch, len(pts))

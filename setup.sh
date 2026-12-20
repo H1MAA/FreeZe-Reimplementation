@@ -72,7 +72,7 @@ if [ -z "${SKIP_DOWNLOAD:-}" ]; then
   $PY scripts/download.py
 fi
 
-step "tests"
-$PY -m pytest -q
+step "tests (including the end-to-end synthetic test)"
+FREEZE_E2E=1 $PY -m pytest -q
 
 printf '\nDone. Try:  python run.py\n'
