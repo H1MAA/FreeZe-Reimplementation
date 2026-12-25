@@ -25,9 +25,9 @@ The code began as a team entry to the [OpenCV Perception Challenge for Bin-Picki
 
 - **Mohamed Bassem** (core developer): the visual branch (DINOv2 features and lifting them onto 3D points) and the first end-to-end pipeline.
 - **Ibrahim Hamoda** ([H1MAA](https://github.com/H1MAA), core developer): the geometric branch (multi-scale GeDi), the feature fusion, the offline CAD stage and rendering scripts, and the ROS 2 / Docker submission (adapted from the challenge template).
-- **`ahmed.anan418`**: the first pose solver (RANSAC and ICP) and the symmetry-estimation step.
+- **Ahmed Anan**: the first pose solver (RANSAC and ICP) and the symmetry-estimation step.
 - **Hattan Yossri**: the symmetry-selection step and work on the pose estimator.
-- **`reda`**: the SAM-6D segmentation integration and a YOLO segmenter.
+- **Ahmed Reda**: the SAM-6D segmentation integration and a YOLO segmenter.
 - **Yousef Kotp**: feature-extraction jobs and environment fixes.
 
 This repository is a rewrite by Ibrahim Hamoda: new files, one segmentation backend, no competition-specific code, and some problems of the competition version fixed (see [Relation to the competition code](#relation-to-the-competition-code)).
