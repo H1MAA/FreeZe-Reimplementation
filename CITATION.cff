@@ -1,0 +1,31 @@
+cff-version: 1.2.0
+message: "If you use this code, please cite the original FreeZe paper (see references) and this repository."
+title: "FreeZe: unofficial reimplementation"
+type: software
+authors:
+  - family-names: Hamoda
+    given-names: Ibrahim
+    alias: H1MAA
+repository-code: "https://github.com/H1MAA/FreeZe-Reimplementation"
+license: MIT
+keywords:
+  - 6D pose estimation
+  - zero-shot
+  - DINOv2
+  - GeDi
+  - point cloud registration
+references:
+  - type: conference-paper
+    title: "FreeZe: Training-free zero-shot 6D pose estimation with geometric and vision foundation models"
+    authors:
+      - family-names: Caraffa
+        given-names: Andrea
+      - family-names: Boscaini
+        given-names: Davide
+      - family-names: Hamza
+        given-names: Amir
+      - family-names: Poiesi
+        given-names: Fabio
+    collection-title: "European Conference on Computer Vision (ECCV)"
+    year: 2024
+    url: "https://arxiv.org/abs/2312.00947"
