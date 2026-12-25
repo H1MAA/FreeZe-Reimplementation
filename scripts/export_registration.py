@@ -3,10 +3,10 @@
     python run.py                    # writes outputs/<scene>_<image>_obj<id>/trace.npz
     python scripts/export_registration.py outputs/000012_000000_obj000000/trace.npz
 
-Format (version 1; transforms are 4x4 row-major, metres, model -> camera):
+Format (version 1; transforms are 4x4 row-major, metres, model -> camera, 5 decimals):
   source   {repo, commit, scene, object, exportedAt}
-  model    <= 400 points, object frame
-  scene    <= 600 points, camera frame (the sampled target points)
+  model    <= 400 points, object frame (coordinates rounded to 0.1 mm)
+  scene    <= 600 points, camera frame, the sampled target points (rounded to 0.1 mm)
   matches  <= 150 [modelIndex, sceneIndex] pairs, indices into the two lists above
   ransac   <= 12 rejected hypotheses {T, inliers}, in the order they were tried
   icp      <= 30 ICP iterates after the accepted hypothesis
@@ -40,7 +40,7 @@ def mat(T: np.ndarray, nd: int = 5) -> list[float]:
     return [round(float(x), nd) for x in np.asarray(T).reshape(16)]
 
 
-def pts(P: np.ndarray, nd: int = 5) -> list[list[float]]:
+def pts(P: np.ndarray, nd: int = 4) -> list[list[float]]:
     return [[round(float(x), nd) for x in p] for p in P]
 
 
@@ -110,18 +110,33 @@ def check(d: dict) -> None:
         assert len(T) == 16 and T[12:] == [0, 0, 0, 1], "bad 4x4"
 
 
+def resolve_commit(trace: dict, override: str | None, allow_dirty: bool) -> str:
+    """The commit the run came from: given explicitly, recorded by run.py, or this checkout's HEAD."""
+    if override:
+        return override
+    meta = json.loads(str(trace["meta"][0]))
+    if meta.get("commit"):
+        if meta.get("dirty") and not allow_dirty:
+            sys.exit("the run was made with uncommitted changes; pass --allow-dirty to export it anyway")
+        return meta["commit"]
+    commit, dirty = git_commit()
+    if not commit:
+        sys.exit("not a git checkout: the export must name the commit it came from")
+    if dirty and not allow_dirty:
+        sys.exit("uncommitted changes to tracked files: commit first, or pass --allow-dirty")
+    return commit
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("trace", type=Path)
     p.add_argument("-o", "--out", type=Path, default=None, help="default: next to the trace")
+    p.add_argument("--commit", default=None,
+                   help="commit that produced the run (default: recorded in the trace, else this checkout's HEAD)")
     p.add_argument("--allow-dirty", action="store_true", help="export even with uncommitted changes")
     a = p.parse_args()
-    commit, dirty = git_commit()
-    if not commit:
-        sys.exit("not a git checkout: the export must name the commit it came from")
-    if dirty and not a.allow_dirty:
-        sys.exit("uncommitted changes to tracked files: commit first, or pass --allow-dirty")
-    d = build(dict(np.load(a.trace)), commit)
+    trace = dict(np.load(a.trace))
+    d = build(trace, resolve_commit(trace, a.commit, a.allow_dirty))
     check(d)
     out = a.out or a.trace.with_name("freeze-registration.json")
     out.write_text(json.dumps(d, separators=(",", ":")))

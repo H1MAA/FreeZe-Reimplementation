@@ -43,6 +43,15 @@ def hardware() -> dict:
     return info
 
 
+def git_state() -> dict:
+    """Commit of this checkout and whether tracked files differ from it."""
+    import subprocess
+
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    return {"commit": git("rev-parse", "HEAD"), "dirty": bool(git("status", "--porcelain", "--untracked-files=no"))}
+
+
 def parse() -> tuple[argparse.Namespace, Config]:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--dataset", default=str(ROOT / "data" / "ipd"), help="BOP dataset root")
@@ -102,7 +111,7 @@ def main() -> None:
               "ransac": {"trials": res.ransac.trials, "inliers": res.ransac.best.inliers, "matches": len(res.matches)},
               "icp": {"iterations": len(res.icp.iterates), "fitness": res.icp.fitness, "rmse_m": res.icp.rmse},
               "timings_s": {**{k: round(v, 2) for k, v in res.timings.items()}, "total_incl_offline": round(total, 2)},
-              "hardware": hardware(), "config": cfg.to_dict()}
+              "hardware": hardware(), "git": git_state(), "config": cfg.to_dict()}
     hw = report["hardware"]
     if "gpu" in hw:
         print(f"[gpu    ] {hw['gpu']} ({hw['gpu_memory_gb']} GB), peak PyTorch memory {hw['peak_reserved_gb']} GB reserved")
@@ -132,7 +141,7 @@ def main() -> None:
         ransac_best_trial=res.ransac.best.trial, ransac_refit=res.T_ransac,
         icp=np.array(res.icp.iterates).reshape(-1, 4, 4), final=res.T,
         meta=np.array([json.dumps({"scene": f"ipd/{a.split}/{a.scene}/{a.image:06d}/{a.camera}",
-                                   "object": f"obj_{a.obj:06d}"})]))
+                                   "object": f"obj_{a.obj:06d}", **report["git"]})]))
     print(f"[output ] {out}")
 
 

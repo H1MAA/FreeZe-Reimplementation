@@ -113,6 +113,10 @@ No benchmark evaluation has been run yet, so there are no accuracy numbers to re
 
 - **Unit tests** (`python -m pytest -q`, about 15 seconds): geometry, RANSAC and ICP on data with known poses, fusion, the export format, the PyTorch PointNet++ operators against the definitions of the CUDA kernels, and GeDi with its released weights. GeDi descriptors should not change when the point cloud is moved rigidly; the median cosine similarity between a point's descriptor before and after such a motion is 1.000, against 0.52 between different points.
 - **Synthetic end-to-end test** (`FREEZE_E2E=1 python -m pytest -q tests/test_synthetic_e2e.py`): the CAD model is rendered at known poses and the pipeline recovers them to within about 0.1 degrees and 0.3 mm. This checks that the two sides of the pipeline agree on frames, units and crops, not how the method handles real images.
+![Input crop, the CAD model, and the estimated pose](docs/figures/triptych-success.png)
+
+*One correct estimate, chosen for illustration (one of 3 correct out of 5 instances with ground-truth masks): the input crop, the CAD model, and the model's points at the estimated pose (green) with the ground-truth outline (orange). A typical failure, a 180 degree flip, is in [`docs/figures/overlay-failure.png`](docs/figures/overlay-failure.png). Image: Industrial Plenoptic Dataset (IPD) by Intrinsic, Kalra et al., CVPR 2024, CC BY 4.0.*
+
 - **Check on real data, full configuration** (RTX 3090; DINOv2 ViT-g; object 0 in the example image, IPD validation scene 000012). An estimate counts as correct when its average point distance (ADD) is under 10% of the object's diameter.
 
   | Masks | Features | Correct |
@@ -166,9 +170,11 @@ scripts/download.py             example data and model weights
 scripts/export_registration.py  matches and solver steps as JSON
 scripts/gpu_session.sh          all reported runs in one go, packed into an archive
 scripts/summarize_runs.py       results of several runs as one table
+scripts/make_figures.py         figures, results.json and the exports of a session
 tests/                          unit and end-to-end tests
 third_party/                    GeDi and SAM-6D (git submodules)
-docs/pipeline.svg               the figure above
+docs/pipeline.svg               the pipeline figure
+docs/figures/                   figures and data from the GPU run (made by make_figures.py)
 setup.sh, environment.yml
 ```
 

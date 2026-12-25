@@ -1,0 +1,4 @@
+Image: Industrial Plenoptic Dataset (IPD) by Intrinsic, Kalra et al., CVPR 2024, CC BY 4.0 (https://huggingface.co/datasets/bop-benchmark/ipd). Pose overlay added.
+
+Licence note: the dataset's own repository (github.com/intrinsic-ai/ipd) points to the Hugging Face page, which lists CC BY 4.0. The BOP benchmark's dataset page lists CC BY-SA 4.0 for IPD.
+CAD render (cad-obj0.png) and registration data are derived from the IPD CAD model and image; credit as above.

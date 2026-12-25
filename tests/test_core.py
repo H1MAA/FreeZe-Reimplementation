@@ -136,8 +136,8 @@ def test_export_format_and_limits():
     # every exported match points at the same 3D pair as in the trace
     m_pts, s_pts = np.array(d["model"]), np.array(d["scene"])
     for a, b in d["matches"]:
-        hits = np.nonzero(np.all(np.abs(model - m_pts[a]) < 1e-5, axis=1))[0]
-        assert any(np.allclose(scene[matches[h, 1]], s_pts[b], atol=1e-5) for h in hits)
+        hits = np.nonzero(np.all(np.abs(model - m_pts[a]) <= 5.1e-5, axis=1))[0]   # rounded to 0.1 mm
+        assert any(np.allclose(scene[matches[h, 1]], s_pts[b], atol=5.1e-5) for h in hits)
     assert trials  # keep linters quiet
 
 
