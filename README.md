@@ -128,7 +128,7 @@ No benchmark evaluation has been run yet, so there are no accuracy numbers to re
 
   Most misses are 180 degree flips that keep the object's visible face in place, which is the error the paper's symmetry-aware refinement (not implemented here) is designed to correct. SAM-6D's two best detections were the two most visible instances, and their poses show the same flips as with ground-truth masks; its third detection was a different part. With DINOv2 ViT-S on a 6 GB laptop GPU the ground-truth-mask results were the same counts. One image and a handful of instances is a check that the pipeline works, not an evaluation.
 
-  Timing on the RTX 3090: about 25 seconds per image with ground-truth masks and 50 seconds with SAM-6D, most of it loading the networks; the object's features are computed once and cached.
+  Timing on the RTX 3090: about 25 seconds per image with ground-truth masks and 50 seconds with SAM-6D, most of it loading the networks. The object's features (162 renders through DINOv2 ViT-g, then GeDi) take about 75 seconds to compute once and are then cached.
 
 To repeat these checks with the full configuration, in one go:
 
