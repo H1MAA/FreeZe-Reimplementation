@@ -4,7 +4,7 @@ Training-free, zero-shot 6D object pose estimation from a CAD model and one RGB-
 
 > **Unofficial.** This is an independent reimplementation of FreeZe by Andrea Caraffa, Davide Boscaini, Amir Hamza and Fabio Poiesi (Fondazione Bruno Kessler and University of Trento), published at ECCV 2024 ([paper](https://arxiv.org/abs/2312.00947), [project page](https://andreacaraffa.github.io/freeze/)). It is not affiliated with or endorsed by the authors, and all credit for the method is theirs. As of December 2026 the authors' repository contains only the project website, so this code is written from the paper.
 >
-> **Status:** the pipeline runs end to end in a reduced configuration (smaller DINOv2, ground-truth masks). The full configuration and an evaluation on the BOP benchmark have not been run yet, so it makes no claim to reproduce the paper's results.
+> **Status:** the full pipeline runs end to end, including SAM-6D segmentation and DINOv2 ViT-g, and has been checked on one image (see [Evaluation](#evaluation)). It has not been evaluated on the BOP benchmark, so it makes no claim to reproduce the paper's results.
 
 ![Pipeline overview](docs/pipeline.svg)
 
@@ -57,14 +57,14 @@ Every setting is in [`freeze/config.py`](freeze/config.py), marked "paper" or "o
 ## Requirements
 
 - Linux with an NVIDIA GPU, CUDA 12 and `nvcc` (needed to compile GeDi's PointNet++ operators).
-- About 24 GB of GPU memory for the full configuration, which keeps DINOv2 ViT-g, SAM ViT-H and a second DINOv2 in memory together. This is an estimate: the full configuration has not been run yet.
+- A GPU with 24 GB of memory for the full configuration. Measured peak PyTorch memory on an RTX 3090: 16.6 GB with SAM-6D segmentation (SAM ViT-H, DINOv2 ViT-L and ViT-g together), 8.0 GB with ground-truth masks.
 - About 20 GB of disk for data, weights and caches.
 
 A reduced configuration (DINOv2 ViT-S, ground-truth masks) has been run on a 6 GB laptop GPU under Windows. It works without compiling GeDi's operators: a PyTorch version of them is used instead. GeDi does need a CUDA GPU in every configuration; without one, only `--features visual` runs.
 
 ## Installation
 
-The setup script is written for a cloud GPU instance running a PyTorch CUDA *devel* image, such as `pytorch/pytorch:2.5.1-cuda12.1-cudnn9-devel`.
+The setup script is written for a cloud GPU instance running a PyTorch CUDA *devel* image. It has been run on a vast.ai PyTorch image (RTX 3090, PyTorch 2.14.1, CUDA 13.2, Python 3.12).
 
 ```bash
 git clone --recursive https://github.com/H1MAA/FreeZe-Reimplementation
@@ -113,7 +113,18 @@ No benchmark evaluation has been run yet, so there are no accuracy numbers to re
 
 - **Unit tests** (`python -m pytest -q`, about 15 seconds): geometry, RANSAC and ICP on data with known poses, fusion, the export format, the PyTorch PointNet++ operators against the definitions of the CUDA kernels, and GeDi with its released weights. GeDi descriptors should not change when the point cloud is moved rigidly; the median cosine similarity between a point's descriptor before and after such a motion is 1.000, against 0.52 between different points.
 - **Synthetic end-to-end test** (`FREEZE_E2E=1 python -m pytest -q tests/test_synthetic_e2e.py`): the CAD model is rendered at known poses and the pipeline recovers them to within about 0.1 degrees and 0.3 mm. This checks that the two sides of the pipeline agree on frames, units and crops, not how the method handles real images.
-- **Smoke test on real data** (RTX 3060 Laptop GPU, DINOv2 ViT-S instead of ViT-g, ground-truth masks, the five most visible instances of object 0 in the example image). Counting an estimate as correct when its average point distance (ADD) is under 10% of the object's diameter, fused features gave 3 of 5, geometric features alone 3 of 5, and visual features alone 2 of 5. The misses were mostly 180 degree flips that keep the visible face in place. Five instances with a smaller backbone is a smoke test, not an evaluation.
+- **Check on real data, full configuration** (RTX 3090; DINOv2 ViT-g; object 0 in the example image, IPD validation scene 000012). An estimate counts as correct when its average point distance (ADD) is under 10% of the object's diameter.
+
+  | Masks | Features | Correct |
+  |---|---|---|
+  | ground truth, 5 most visible instances | fused (the method) | 3 of 5 |
+  | ground truth, 5 most visible instances | geometric only | 3 of 5 |
+  | ground truth, 5 most visible instances | visual only | 2 of 5 |
+  | SAM-6D, 3 best detections | fused | 0 of 3 |
+
+  Most misses are 180 degree flips that keep the object's visible face in place, which is the error the paper's symmetry-aware refinement (not implemented here) is designed to correct. SAM-6D's two best detections were the two most visible instances, and their poses show the same flips as with ground-truth masks; its third detection was a different part. With DINOv2 ViT-S on a 6 GB laptop GPU the ground-truth-mask results were the same counts. One image and a handful of instances is a check that the pipeline works, not an evaluation.
+
+  Timing on the RTX 3090: about 25 seconds per image with ground-truth masks and 50 seconds with SAM-6D, most of it loading the networks; the object's features are computed once and cached.
 
 To repeat these checks with the full configuration, in one go:
 
