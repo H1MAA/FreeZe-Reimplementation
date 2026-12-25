@@ -128,14 +128,14 @@ def get_dino(model: str) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", nargs="*", default=["models", "scene", "gedi", "sam", "dino"],
-                   choices=["models", "scene", "gedi", "sam", "dino"])
+    steps = ["models", "scene", "gedi", "sam", "dino"]
+    p.add_argument("what", nargs="*", choices=steps, help="steps to run (default: all)")
     p.add_argument("--scene", default="000012")
     p.add_argument("--image", default="000000")
     p.add_argument("--camera", default="photoneo")
     p.add_argument("--dino", default="dinov2_vitg14", help="DINOv2 model for the dino step")
     a = p.parse_args()
-    for w in a.what:
+    for w in a.what or steps:
         if w == "models":
             get_models()
         elif w == "scene":
