@@ -18,8 +18,9 @@ sys.path.insert(0, str(ROOT))
 from freeze import pointnet2_torch as pt  # noqa: E402
 from freeze.geometric import GEDI_CKPT, GEDI_DIR  # noqa: E402
 
-needs_gedi = pytest.mark.skipif(not (GEDI_DIR / "gedi.py").exists() or not GEDI_CKPT.exists(),
-                                reason="needs the gedi submodule and `scripts/download.py gedi`")
+needs_gedi = pytest.mark.skipif(
+    not (GEDI_DIR / "gedi.py").exists() or not GEDI_CKPT.exists() or not torch.cuda.is_available(),
+    reason="needs the gedi submodule, `scripts/download.py gedi` and a CUDA GPU (GeDi allocates on 'cuda')")
 from freeze.geometric import pointnet2_backend  # noqa: E402
 
 has_cuda_ops = pointnet2_backend() == "cuda" and torch.cuda.is_available()

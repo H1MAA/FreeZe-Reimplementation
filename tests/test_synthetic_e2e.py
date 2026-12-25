@@ -25,9 +25,11 @@ MODELS = ROOT / "data" / "ipd" / "models"
 pytestmark = pytest.mark.skipif(
     os.environ.get("FREEZE_E2E") != "1" or not (MODELS / "models_info.json").exists() or not GEDI_CKPT.exists(),
     reason="opt-in: FREEZE_E2E=1, after scripts/download.py models gedi")
+needs_gpu = pytest.mark.skipif(not __import__("torch").cuda.is_available(), reason="GeDi needs a CUDA GPU")
 
 
-@pytest.mark.parametrize("mode", ["fused", "visual", "geometric"])
+@pytest.mark.parametrize("mode", [pytest.param("fused", marks=needs_gpu), "visual",
+                                  pytest.param("geometric", marks=needs_gpu)])
 def test_recovers_rendered_poses(mode, tmp_path_factory):
     from freeze.config import Config
     from freeze.data import SceneImage, load_object

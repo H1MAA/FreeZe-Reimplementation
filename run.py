@@ -27,6 +27,22 @@ from freeze.pipeline import Models, estimate_pose
 from freeze.visualize import overlay
 
 
+def hardware() -> dict:
+    """GPU name, total memory and peak memory used by PyTorch in this process (GB)."""
+    import platform
+
+    import torch
+
+    info = {"torch": torch.__version__, "python": platform.python_version(), "os": platform.platform()}
+    if torch.cuda.is_available():
+        props = torch.cuda.get_device_properties(0)
+        info.update({"gpu": props.name, "gpu_memory_gb": round(props.total_memory / 2**30, 1),
+                     "cuda": torch.version.cuda,
+                     "peak_allocated_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2),
+                     "peak_reserved_gb": round(torch.cuda.max_memory_reserved() / 2**30, 2)})
+    return info
+
+
 def parse() -> tuple[argparse.Namespace, Config]:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--dataset", default=str(ROOT / "data" / "ipd"), help="BOP dataset root")
@@ -82,11 +98,14 @@ def main() -> None:
     print("[pose   ] model -> camera (metres):\n", res.T)
 
     report = {"object": a.obj, "scene": a.scene, "image": a.image, "camera": a.camera, "mask": a.mask,
-              "features": cfg.features, "T_model_to_camera_m": res.T.tolist(), "T_ransac_m": res.T_ransac.tolist(),
+              "rank": a.rank, "mask_score": det.score, "features": cfg.features, "dino": cfg.dino_model, "T_model_to_camera_m": res.T.tolist(), "T_ransac_m": res.T_ransac.tolist(),
               "ransac": {"trials": res.ransac.trials, "inliers": res.ransac.best.inliers, "matches": len(res.matches)},
               "icp": {"iterations": len(res.icp.iterates), "fitness": res.icp.fitness, "rmse_m": res.icp.rmse},
               "timings_s": {**{k: round(v, 2) for k, v in res.timings.items()}, "total_incl_offline": round(total, 2)},
-              "config": cfg.to_dict()}
+              "hardware": hardware(), "config": cfg.to_dict()}
+    hw = report["hardware"]
+    if "gpu" in hw:
+        print(f"[gpu    ] {hw['gpu']} ({hw['gpu_memory_gb']} GB), peak PyTorch memory {hw['peak_reserved_gb']} GB reserved")
 
     T_gt = None
     if gts:  # one-image sanity check against the closest ground-truth instance, not an evaluation

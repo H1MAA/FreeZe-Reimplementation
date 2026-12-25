@@ -80,7 +80,11 @@ class GeDiFeatures:
         gedi = _import_gedi()
         self.backend = pointnet2_backend()
         self._LRF = gedi.LRF
-        self.device = torch.device(device if torch.cuda.is_available() else "cpu")
+        if not torch.cuda.is_available():
+            # GeDi's network creates tensors on "cuda" inside its forward pass (qnet, tnet)
+            raise RuntimeError("GeDi needs a CUDA GPU: its network allocates on 'cuda' internally. "
+                               "Without a GPU, only --features visual can run.")
+        self.device = torch.device("cuda")
         self.net = gedi.PointNet2Feature(dim=dim)
         state = torch.load(checkpoint, map_location="cpu", weights_only=False)["pnet_model_state_dict"]
         self.net.load_state_dict(state)

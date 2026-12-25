@@ -6,12 +6,16 @@ What it fetches, and from where:
           Only the needed files are read out of the 6 GB ipd_val.zip, using HTTP range requests.
   gedi    the GeDi 3DMatch checkpoint, from the Google Drive link in the GeDi repository.
   sam     SAM ViT-H and DINOv2 ViT-L checkpoints for SAM-6D's segmentation model.
+  dino    DINOv2 for the visual features (default ViT-g, 4.4 GB), through torch.hub at the pinned
+          commit, into the torch.hub cache. Fetched here so a slow or failed download shows up
+          during setup rather than in the middle of the first run.
 
 IPD is distributed by the BOP benchmark under CC BY 4.0. Its CAD models are untextured industrial parts,
 so no third-party textures or brand marks are redistributed by this repository.
 
 Usage:
-  python scripts/download.py                 # models + scene + gedi + sam
+  python scripts/download.py                 # models + scene + gedi + sam + dino (about 9 GB)
+  python scripts/download.py dino --dino dinov2_vits14   # a smaller DINOv2
   python scripts/download.py models scene    # only some of them
 """
 
@@ -111,13 +115,25 @@ def get_sam() -> None:
     fetch(DINOV2_VITL, CKPT / "dinov2" / "dinov2_vitl14_pretrain.pth")
 
 
+def get_dino(model: str) -> None:
+    import torch
+
+    sys.path.insert(0, str(ROOT))
+    from freeze.config import DINOV2_COMMIT, DINOV2_REPO
+
+    net = torch.hub.load(f"{DINOV2_REPO}:{DINOV2_COMMIT}", model, trust_repo=True, skip_validation=True)
+    n = sum(p.numel() for p in net.parameters())
+    print(f"[ok  ] {model}: {n / 1e6:.0f}M parameters, cached in {torch.hub.get_dir()}")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", nargs="*", default=["models", "scene", "gedi", "sam"],
-                   choices=["models", "scene", "gedi", "sam"])
+    p.add_argument("what", nargs="*", default=["models", "scene", "gedi", "sam", "dino"],
+                   choices=["models", "scene", "gedi", "sam", "dino"])
     p.add_argument("--scene", default="000012")
     p.add_argument("--image", default="000000")
     p.add_argument("--camera", default="photoneo")
+    p.add_argument("--dino", default="dinov2_vitg14", help="DINOv2 model for the dino step")
     a = p.parse_args()
     for w in a.what:
         if w == "models":
@@ -128,6 +144,8 @@ def main() -> None:
             get_gedi()
         elif w == "sam":
             get_sam()
+        elif w == "dino":
+            get_dino(a.dino)
 
 
 if __name__ == "__main__":
