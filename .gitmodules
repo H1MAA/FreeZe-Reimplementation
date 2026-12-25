@@ -1,6 +1,8 @@
 [submodule "third_party/gedi"]
 	path = third_party/gedi
 	url = https://github.com/fabiopoiesi/gedi.git
+	ignore = untracked
 [submodule "third_party/SAM-6D"]
 	path = third_party/SAM-6D
 	url = https://github.com/JiehongLin/SAM-6D.git
+	ignore = untracked
