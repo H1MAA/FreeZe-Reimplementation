@@ -58,9 +58,9 @@ Every setting is in [`freeze/config.py`](freeze/config.py), marked "paper" or "o
 
 - Linux with an NVIDIA GPU, CUDA 12 and `nvcc` (needed to compile GeDi's PointNet++ operators).
 - About 24 GB of GPU memory for the full configuration, which keeps DINOv2 ViT-g, SAM ViT-H and a second DINOv2 in memory together. This is an estimate: the full configuration has not been run yet.
-- About 10 GB of disk for data, weights and caches.
+- About 20 GB of disk for data, weights and caches.
 
-A reduced configuration (DINOv2 ViT-S, ground-truth masks) has been run on a 6 GB laptop GPU under Windows. It works without compiling GeDi's operators: a PyTorch version of them is used instead.
+A reduced configuration (DINOv2 ViT-S, ground-truth masks) has been run on a 6 GB laptop GPU under Windows. It works without compiling GeDi's operators: a PyTorch version of them is used instead. GeDi does need a CUDA GPU in every configuration; without one, only `--features visual` runs.
 
 ## Installation
 
@@ -72,7 +72,7 @@ cd FreeZe-Reimplementation
 bash setup.sh
 ```
 
-`setup.sh` installs the Python packages, compiles GeDi's operators for the GPU it finds, checks that headless rendering works (EGL, or OSMesa as a fallback), downloads the example data and weights (about 5 GB), and runs the tests.
+`setup.sh` installs the Python packages, compiles GeDi's operators for the GPU it finds, checks that headless rendering works (EGL, or OSMesa as a fallback), downloads the example data and weights (about 9 GB, most of it DINOv2 ViT-g and SAM ViT-H), and runs the tests.
 
 On a machine without PyTorch, create the conda environment first:
 
@@ -115,6 +115,14 @@ No benchmark evaluation has been run yet, so there are no accuracy numbers to re
 - **Synthetic end-to-end test** (`FREEZE_E2E=1 python -m pytest -q tests/test_synthetic_e2e.py`): the CAD model is rendered at known poses and the pipeline recovers them to within about 0.1 degrees and 0.3 mm. This checks that the two sides of the pipeline agree on frames, units and crops, not how the method handles real images.
 - **Smoke test on real data** (RTX 3060 Laptop GPU, DINOv2 ViT-S instead of ViT-g, ground-truth masks, the five most visible instances of object 0 in the example image). Counting an estimate as correct when its average point distance (ADD) is under 10% of the object's diameter, fused features gave 3 of 5, geometric features alone 3 of 5, and visual features alone 2 of 5. The misses were mostly 180 degree flips that keep the visible face in place. Five instances with a smaller backbone is a smoke test, not an evaluation.
 
+To repeat these checks with the full configuration, in one go:
+
+```bash
+bash scripts/gpu_session.sh
+```
+
+It runs the ground-truth-mask checks above with each feature type, the same pipeline with SAM-6D masks, and the visualisation export, then writes a summary table (`summary.md`) and packs results, logs and GPU details (including peak GPU memory) into one archive. `DINO=dinov2_vits14` and `RANKS="0 1"` make it smaller.
+
 A BOP evaluation, with results next to the paper's and the exact commands that produce them, is the next step.
 
 ## Relation to the competition code
@@ -145,6 +153,8 @@ freeze/
   visualize.py                  overlay image
 scripts/download.py             example data and model weights
 scripts/export_registration.py  matches and solver steps as JSON
+scripts/gpu_session.sh          all reported runs in one go, packed into an archive
+scripts/summarize_runs.py       results of several runs as one table
 tests/                          unit and end-to-end tests
 third_party/                    GeDi and SAM-6D (git submodules)
 docs/pipeline.svg               the figure above

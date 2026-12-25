@@ -18,7 +18,7 @@ cd "$(dirname "$0")/.."
 PY=${PYTHON:-python}
 DINO=${DINO:-dinov2_vitg14}
 RANKS=${RANKS:-"0 1 2 3 4"}
-SAM_RANKS=${SAM_RANKS:-"0 1 2"}
+SAM_RANKS=${SAM_RANKS-"0 1 2"}   # set to "" to skip SAM-6D
 EXTRA=${EXTRA:-}
 OUT=outputs/session_$(date +%Y%m%d_%H%M%S)
 mkdir -p "$OUT"
