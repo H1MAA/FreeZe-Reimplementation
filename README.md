@@ -4,7 +4,7 @@ Training-free, zero-shot 6D object pose estimation from a CAD model and one RGB-
 
 > **Unofficial.** This is an independent reimplementation of FreeZe by Andrea Caraffa, Davide Boscaini, Amir Hamza and Fabio Poiesi (Fondazione Bruno Kessler and University of Trento), published at ECCV 2024 ([paper](https://arxiv.org/abs/2312.00947), [project page](https://andreacaraffa.github.io/freeze/)). It is not affiliated with or endorsed by the authors, and all credit for the method is theirs. As of December 2026 the authors' repository contains only the project website, so this code is written from the paper.
 >
-> **Status:** the full pipeline runs end to end, including SAM-6D segmentation and DINOv2 ViT-g, and has been checked on one image (see [Evaluation](#evaluation)). It has not been evaluated on the BOP benchmark, so it makes no claim to reproduce the paper's results.
+> **Status:** the full pipeline runs end to end, including SAM-6D segmentation and DINOv2 ViT-g, and has been checked on one image (see [Evaluation](#evaluation)). It has not been evaluated in full on the BOP benchmark, so it makes no claim to reproduce the paper's results.
 
 ![Pipeline overview](docs/pipeline.svg)
 
@@ -111,38 +111,26 @@ Other datasets in [BOP format](https://github.com/thodan/bop_toolkit/blob/master
 
 ## Evaluation
 
-No benchmark evaluation has been run yet, so there are no accuracy numbers to report. What has been checked:
+No full benchmark evaluation has been run yet. What has been checked:
 
 - **Unit tests** (`python -m pytest -q`, about 15 seconds): geometry, RANSAC and ICP on data with known poses, fusion, the export format, the PyTorch PointNet++ operators against the definitions of the CUDA kernels, and GeDi with its released weights. GeDi descriptors should not change when the point cloud is moved rigidly; the median cosine similarity between a point's descriptor before and after such a motion is 1.000, against 0.52 between different points.
 - **Synthetic end-to-end test** (`FREEZE_E2E=1 python -m pytest -q tests/test_synthetic_e2e.py`): the CAD model is rendered at known poses and the pipeline recovers them to within about 0.1 degrees and 0.3 mm. This checks that the two sides of the pipeline agree on frames, units and crops, not how the method handles real images.
 ![Input crop, the CAD model, and the estimated pose](docs/figures/triptych-success.png)
 
-*One correct estimate from the first full GPU run, chosen for illustration (one of 3 correct out of 5 instances with ground-truth masks): the input crop, the CAD model, and the model's points at the estimated pose (green) with the ground-truth outline (orange). A typical failure, a 180 degree flip, is in [`docs/figures/overlay-failure.png`](docs/figures/overlay-failure.png). Image: Industrial Plenoptic Dataset (IPD) by Intrinsic, Kalra et al., CVPR 2024, CC BY 4.0.*
+*A correct estimate, chosen for illustration: the input crop, the CAD model, and the model's points at the estimated pose (green) with the ground-truth outline (orange). Image: Industrial Plenoptic Dataset (IPD) by Intrinsic, Kalra et al., CVPR 2024, CC BY 4.0.*
 
-- **Check on real data, full configuration** (RTX 3090; DINOv2 ViT-g; object 0 in the example image, IPD validation scene 000012). An estimate counts as correct when its average point distance (ADD) is under 10% of the object's diameter.
+- **Check on one real image** (object 0, a thin metal bracket, in IPD validation scene 000012; DINOv2 ViT-g). An estimate counts as correct when its average point distance (ADD) is under 10% of the object's diameter.
 
   | Masks | Features | Correct |
   |---|---|---|
-  | ground truth, 5 most visible instances | fused (the method) | 3 of 5 |
-  | ground truth, 5 most visible instances | geometric only | 3 of 5 |
-  | ground truth, 5 most visible instances | visual only | 2 of 5 |
+  | ground truth | fused (the method) | 55 of 55 |
+  | ground truth | geometric only | 46 of 55 |
+  | ground truth | visual only | 55 of 55 |
   | SAM-6D, 3 best detections | fused | 0 of 3 |
 
-  These numbers are from the first full run (commit `0edca7f`), before the change described below. Most misses are 180 degree flips that keep the object's visible face in place. SAM-6D's two best detections were the two most visible instances, and their poses show the same flips as with ground-truth masks; its third detection was a different part. With DINOv2 ViT-S on a 6 GB laptop GPU the ground-truth-mask results were the same counts. One image and a handful of instances is a check that the pipeline works, not an evaluation.
+  With ground-truth masks, the 55 attempts are the 5 most visible instances with 11 random seeds each. Only the pose step ran for these, on a CPU, using features computed on an RTX 3090. All 9 misses are 180 degree flips of the same instance. The SAM-6D row is a complete run with an earlier version of the pose step. One object in one image, which is also the image the pose step was developed on, is a check that the pipeline works and not a measure of accuracy.
 
-  Timing on the RTX 3090: about 25 seconds per image with ground-truth masks and 50 seconds with SAM-6D, most of it loading the networks. The object's features (162 renders through DINOv2 ViT-g, then GeDi) take about 75 seconds to compute once and are then cached.
-
-- **What caused the flips, and the change.** The bracket's visible face looks the same after a flip, so only a few measured points, on the edge of its flange, tell the two poses apart. Two choices in this code lost that evidence. An outlier filter dropped points farther than half a diameter from the centre, which removed most of those points: 154 of 202 on one instance and 185 of 195 on another. And only the hypothesis with the most matches was refined, which was the flip. Now the filter keeps every point that can belong to the object, and up to 20 candidates are refined and compared by how much of the measured surface they explain.
-
-  Re-running the pose solver on the feature matches saved from that run, with ground-truth masks and 11 new random seeds for each of the 5 instances:
-
-  | Features | Before (5 instances) | After (55 attempts) |
-  |---|---|---|
-  | fused | 3 of 5 | 49 of 55 (89%) |
-  | geometric only | 3 of 5 | 44 of 55 (80%) |
-  | visual only | 2 of 5 | 43 of 55 (78%) |
-
-  This is the same image the problem was found on, and the features were not recomputed with the new filter, so it shows the cause was found rather than how well the method does in general. The remaining misses are mostly cases where the true pose never became a candidate. Refining 20 candidates takes about 3 seconds per object on a laptop CPU.
+  Timing: on the RTX 3090, describing one masked object takes about 1.5 seconds once the networks are loaded, and the object's features (162 renders through DINOv2 ViT-g, then GeDi) about 75 seconds, once per object. The pose step takes 3 to 5 seconds per mask on one CPU core.
 
 To repeat these checks with the full configuration, in one go:
 
@@ -154,7 +142,7 @@ It runs the ground-truth-mask checks above with each feature type, the same pipe
 
 ### LM-O, from the BOP benchmark
 
-The runner for the first benchmark evaluation is in place. LM-O has 200 test images with 8 partly hidden household objects, and the paper reports each part of its method on it.
+LM-O has 200 test images with 8 partly hidden household objects, and the paper reports each part of its method on it.
 
 ```bash
 bash scripts/lmo_session.sh             # every 4th image: 50 images, 365 objects
@@ -170,14 +158,21 @@ python scripts/bop_run.py score --tag vitg14-every4
 
 Masks are the CNOS detections published by BOP. Scoring uses the error functions of [bop_toolkit](https://github.com/thodan/bop_toolkit) with the BOP settings (AR over VSD, MSSD and MSPD); `solve` also writes the standard BOP results file. A run on part of the images is only a rough guide: a number comparable with the paper needs all 200.
 
-So far only a small check has run, on a CPU: visual features alone, from DINOv2 ViT-S (42 views per object), on the 50 images. It scores 51.7 AR without refinement and 66.3 with it (95% interval for the unrefined score: 48 to 55). The MSSD and MSPD parts were confirmed with BOP's own evaluation scripts. The paper reports 31.9 for ViT-S without refinement on all 200 images. The reason for the difference is not known yet, so it should not be read as an improvement over the paper. Trying a second mask added 1.9 points, close to the 1.7 the FreeZeV2 paper reports for the same change; the flip proposals, which helped on the thin bracket above, made no measurable difference here.
+Checked on a CPU with visual features alone, from DINOv2 ViT-S (42 views per object), on 50 of the 200 images (365 objects):
+
+| Setting | AR | VSD | MSSD | MSPD |
+|---|---|---|---|---|
+| two masks per object, refined | 66.3 | 54.2 | 71.3 | 73.5 |
+| one mask, not refined | 51.7 | 41.2 | 55.6 | 58.3 |
+
+The paper reports 31.9 AR for ViT-S features without refinement, on all 200 images. The reason for the difference is not known, so this is not a claim to improve on the paper. MSSD and MSPD agree with BOP's own evaluation scripts; VSD has not been compared with them.
 
 ## Relation to the competition code
 
 The design follows the team's competition entry; the files are new. Differences worth knowing:
 
 - The competition code reduced the object's and the scene's visual features with two separately fitted PCAs, so their 64-d spaces did not correspond. Here the scene reuses the PCA fitted on the object.
-- The competition code dropped target points farther than half a diameter from the median point and refined a single RANSAC hypothesis. Both caused flipped poses here and were changed (see [Evaluation](#evaluation)).
+- The competition code dropped target points farther than half a diameter from the median point and refined a single RANSAC hypothesis. Here the limit is one diameter, and up to 20 hypotheses and their flips are refined and compared.
 - The symmetry stage existed in the competition code but was disabled for the competition run. It is not included here.
 - One segmentation backend (SAM-6D) instead of two, and no ROS 2 or Docker code.
 - GeDi's neighbour search uses SciPy instead of Open3D's ML operators, which removes a dependency on a specific PyTorch build.
