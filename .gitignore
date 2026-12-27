@@ -13,3 +13,6 @@ __pycache__/
 .venv/
 .pytest_cache/
 .ipynb_checkpoints/
+
+# papers kept locally for reference, not redistributed
+papers/
