@@ -9,7 +9,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from freeze.config import Config  # noqa: E402
-from freeze.geometry import pose_error, remove_far_points, transform  # noqa: E402
+from freeze.geometry import add_metric, pose_error, remove_far_points, transform  # noqa: E402
 from freeze.registration import ransac, refine_and_select  # noqa: E402
 
 DIAMETER = 0.103
@@ -99,3 +99,41 @@ def test_single_candidate_is_the_old_behaviour():
                                         0.03 * DIAMETER)
     assert len(rs.candidates) == len(fits) == 1
     assert np.allclose(chosen.T, rs.T) and chosen.best.trial == rs.best.trial
+
+
+def test_flip_proposals_find_a_pose_ransac_never_offers():
+    """Matches almost all support the flip, so the true pose is not among the RANSAC candidates."""
+    rng = np.random.default_rng(0)
+    model, normals, truth, flip, visible = scene_with_flip(rng)
+    dst = matches_favouring(rng, model, visible, flip, truth, p_flip=0.6, p_truth=0.03)
+    d = 0.05 * DIAMETER
+    rs = ransac(model, dst, d, seed=0, n_candidates=3, min_trials=4_000)
+    without = refine_and_select(rs, model, dst, normals, visible, d, d, 0.03 * DIAMETER)
+    assert pose_error(without[1].T, truth)[0] > 90
+
+    chosen, ic, fits = refine_and_select(rs, model, dst, normals, visible, d, d, 0.03 * DIAMETER, flip_top=3)
+    assert add_metric(ic.T, truth, model) < 0.1 * DIAMETER
+    assert len(fits) == len(chosen.candidates) > len(rs.candidates)
+    assert chosen.best.trial >= rs.trials                      # proposals come after every RANSAC trial
+    assert [h.trial for h in chosen.history] == sorted(h.trial for h in chosen.history)
+
+
+def test_best_supported_mask_wins_over_mask_order():
+    """A mask on another part comes first and is explained well, but few matches agree on it."""
+    from types import SimpleNamespace
+
+    from freeze.pipeline import PoseResult, select_poses
+
+    def result(x, inliers, explained):
+        T = np.eye(4)
+        T[:3, 3] = [x, 0, 1]
+        rs = SimpleNamespace(candidates=[SimpleNamespace(inliers=i) for i in inliers])
+        return PoseResult(T=T, T_ransac=T, target=None, matches=np.zeros((5000, 2)), ransac=rs, icp=None, fits=explained)
+
+    wrong_part = result(0.0, [198, 90], [0.70, 0.95])
+    part_a = result(0.5, [671, 195], [0.93, 0.92])
+    part_a_again = result(0.51, [400, 100], [0.90, 0.80])      # a second mask on the same part
+    part_b = result(0.9, [605, 163], [0.95, 0.96])
+    res = [wrong_part, part_a, part_a_again, part_b]
+    assert select_poses(res, 2, min_distance=0.03) == [1, 3]
+    assert select_poses(res, 9, min_distance=0.03) == [1, 3, 0]    # the duplicate is dropped

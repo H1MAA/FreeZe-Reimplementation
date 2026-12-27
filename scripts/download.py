@@ -10,6 +10,9 @@ What it fetches, and from where:
           commit, into the torch.hub cache. Fetched here so a slow or failed download shows up
           during setup rather than in the middle of the first run.
 
+  lmo     (only when named) the LM-O test set of the BOP benchmark and the published CNOS
+          detections for it, about 135 MB, for scripts/bop_run.py.
+
 IPD is distributed by the BOP benchmark under CC BY 4.0. Its CAD models are untextured industrial parts,
 so no third-party textures or brand marks are redistributed by this repository.
 
@@ -126,10 +129,24 @@ def get_dino(model: str) -> None:
     print(f"[ok  ] {model}: {n / 1e6:.0f}M parameters, cached in {torch.hub.get_dir()}")
 
 
+def get_lmo() -> None:
+    root, base = DATA / "lmo", "https://huggingface.co/datasets/bop-benchmark"
+    if not (root / "test").exists():
+        for name, dest in (("lmo_base", DATA), ("lmo_models", root), ("lmo_test_bop19", root)):
+            zpath = DATA / f"{name}.zip"
+            fetch(f"{base}/lmo/resolve/main/{name}.zip", zpath)
+            with zipfile.ZipFile(zpath) as z:
+                z.extractall(dest)
+            zpath.unlink()
+    fetch(f"{base}/bop_extra/resolve/main/default_detections/classic_bop23_model_based_unseen/cnos-fastsam/"
+          "cnos-fastsam_lmo-test_3cb298ea-e2eb-4713-ae9e-5a7134c5da0f.json", root / "cnos-fastsam.json")
+    print(f"[ok  ] LM-O -> {root.relative_to(ROOT)}")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     steps = ["models", "scene", "gedi", "sam", "dino"]
-    p.add_argument("what", nargs="*", choices=steps, help="steps to run (default: all)")
+    p.add_argument("what", nargs="*", choices=[*steps, "lmo"], help="steps to run (default: all but lmo)")
     p.add_argument("--scene", default="000012")
     p.add_argument("--image", default="000000")
     p.add_argument("--camera", default="photoneo")
@@ -144,6 +161,8 @@ def main() -> None:
             get_gedi()
         elif w == "sam":
             get_sam()
+        elif w == "lmo":
+            get_lmo()
         elif w == "dino":
             get_dino(a.dino)
 

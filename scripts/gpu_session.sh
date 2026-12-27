@@ -10,7 +10,7 @@
 # Runs (object 0, IPD validation scene 000012, image 0):
 #   1. fused features with ground-truth masks, on the most visible instances (RANKS)
 #   2. the same instances with geometric and visual features alone
-#   3. fused features with SAM-6D masks, on the best detections (SAM_RANKS)
+#   3. fused features with SAM-6D masks: the best supported poses over several masks (SAM_RANKS)
 #   4. the visualisation export for every run with a trace
 # A failed run is logged and the session goes on.
 set -uo pipefail

@@ -43,14 +43,15 @@ The method also depends on the work of others, credited in [Acknowledgements](#a
 | PCA of visual features to 64 dimensions | Done | fitted on the object and reused for the scene; the paper does not say what it is fitted on |
 | GeDi descriptors at 30% and 40% of the object's diameter (2 x 32-d) | Done | as in the paper; 3DMatch checkpoint |
 | Fusion: each descriptor L2-normalised, then concatenated (128-d) | Done | as in the paper |
-| Segmentation of the target object | Done | SAM-6D's Instance Segmentation Model, one of the paper's two mask sources; ground-truth masks also supported |
+| Segmentation of the target object | Done | SAM-6D's Instance Segmentation Model, one of the paper's two mask sources; ground-truth masks also supported. Several masks are tried and the pose the image supports best is kept, as in the paper |
 | 1,000 target points from the masked depth image | Done | as in the paper; points more than one diameter from the median point are dropped, which can only remove points that are not on the object |
 | Nearest-neighbour matching, model to scene | Done | |
 | RANSAC on the matches | Done | 3-point samples with an edge-length check; keeps up to 20 candidates that differ by at least 25 degrees. Written in NumPy so every hypothesis can be recorded |
 | ICP refinement | Done | point-to-plane, on every candidate (the paper also refines several); the pose that explains the largest share of the measured points is kept |
+| Flip proposals | Done | ours, not in the paper: the best poses are also tried turned by 180 degrees about each principal axis |
 | Symmetry-aware refinement | Not implemented | the paper's last stage, which chooses between poses that are equivalent under the object's symmetries |
-| Other mask sources (CNOS, FastSAM) | Not implemented | |
-| Evaluation on the BOP benchmark | Not yet run | see [Evaluation](#evaluation) |
+| CNOS masks (with FastSAM), the paper's other mask source | Published detections only | read from the BOP benchmark's files by `scripts/bop_run.py`; CNOS itself is not run here |
+| Evaluation on the BOP benchmark | Runner ready, not yet run in full | see [Evaluation](#evaluation) |
 
 Every setting is in [`freeze/config.py`](freeze/config.py), marked "paper" or "ours" according to where its value comes from.
 
@@ -100,6 +101,7 @@ Other options:
 
 ```bash
 python run.py --mask gt                  # ground-truth mask instead of SAM-6D
+python run.py --masks 1                  # only SAM-6D's best-scored mask (default: try 6)
 python run.py --features geometric       # one feature type only: geometric or visual
 python run.py --dino dinov2_vits14       # smaller DINOv2, for GPUs with less memory
 python scripts/download.py scene --scene 000006 && python run.py --obj 1 --scene 000006
@@ -150,7 +152,25 @@ bash scripts/gpu_session.sh
 
 It runs the ground-truth-mask checks above with each feature type, the same pipeline with SAM-6D masks, and the visualisation export, then writes a summary table (`summary.md`) and packs results, logs and GPU details (including peak GPU memory) into one archive. `DINO=dinov2_vits14` and `RANKS="0 1"` make it smaller.
 
-A BOP evaluation, with results next to the paper's and the exact commands that produce them, is the next step.
+### LM-O, from the BOP benchmark
+
+The runner for the first benchmark evaluation is in place. LM-O has 200 test images with 8 partly hidden household objects, and the paper reports each part of its method on it.
+
+```bash
+bash scripts/lmo_session.sh             # every 4th image: 50 images, 365 objects
+EVERY=1 bash scripts/lmo_session.sh     # all 200 images
+```
+
+The work is split so that a GPU is needed only once. The first step describes every (image, object, mask) with DINOv2 and GeDi and saves the result. Matching, RANSAC, ICP and scoring then run on the CPU, so other settings can be tried on the saved files without a GPU:
+
+```bash
+python scripts/bop_run.py solve --tag vitg14-every4 --features geometric
+python scripts/bop_run.py score --tag vitg14-every4
+```
+
+Masks are the CNOS detections published by BOP. Scoring uses the error functions of [bop_toolkit](https://github.com/thodan/bop_toolkit) with the BOP settings (AR over VSD, MSSD and MSPD); `solve` also writes the standard BOP results file. A run on part of the images is only a rough guide: a number comparable with the paper needs all 200.
+
+So far only a small check has run, on a CPU: visual features alone, from DINOv2 ViT-S (42 views per object), on the 50 images. It scores 51.7 AR without refinement and 66.3 with it (95% interval for the unrefined score: 48 to 55). The MSSD and MSPD parts were confirmed with BOP's own evaluation scripts. The paper reports 31.9 for ViT-S without refinement on all 200 images. The reason for the difference is not known yet, so it should not be read as an improvement over the paper. Trying a second mask added 1.9 points, close to the 1.7 the FreeZeV2 paper reports for the same change; the flip proposals, which helped on the thin bracket above, made no measurable difference here.
 
 ## Relation to the competition code
 
@@ -177,12 +197,15 @@ freeze/
   offline.py                    object features, cached
   segmentation.py               SAM-6D wrapper, ground-truth masks
   pipeline.py                   online stage
-  registration.py               matching, RANSAC, ICP
+  registration.py               matching, RANSAC, ICP, choosing between candidate poses
+  bop.py                        BOP targets, detections, results files and scoring
   visualize.py                  overlay image
 scripts/download.py             example data and model weights
 scripts/export_registration.py  matches and solver steps as JSON
 scripts/gpu_session.sh          all reported runs in one go, packed into an archive
 scripts/summarize_runs.py       results of several runs as one table
+scripts/bop_run.py              a BOP dataset in three steps: features (GPU), solve and score (CPU)
+scripts/lmo_session.sh          the LM-O run in one go
 scripts/make_figures.py         figures, results.json and the exports of a session
 tests/                          unit and end-to-end tests
 third_party/                    GeDi and SAM-6D (git submodules)

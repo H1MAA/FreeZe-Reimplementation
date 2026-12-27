@@ -40,10 +40,12 @@ class ObjectFeatures:
 
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(path, points=self.points, normals=self.normals, visual=self.visual,
+        tmp = path.with_suffix(".tmp.npz")      # written whole, then renamed: other processes may be waiting
+        np.savez_compressed(tmp, points=self.points, normals=self.normals, visual=self.visual,
                             geometric=self.geometric if self.geometric is not None else np.zeros((0,)),
                             pca_mean=self.pca.mean, pca_components=self.pca.components,
                             diameter=self.diameter, meta=np.array([repr(self.meta)]))
+        tmp.replace(path)
 
     @classmethod
     def load(cls, path: Path) -> "ObjectFeatures":

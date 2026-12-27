@@ -23,7 +23,7 @@ from freeze.config import ROOT, Config
 from freeze.data import load_gt, load_object, load_scene_image
 from freeze.geometry import add_metric, pose_error
 from freeze.offline import load_or_build
-from freeze.pipeline import Models, estimate_pose
+from freeze.pipeline import Models, estimate_pose, select_poses
 from freeze.visualize import overlay
 
 
@@ -61,7 +61,9 @@ def parse() -> tuple[argparse.Namespace, Config]:
     p.add_argument("--image", type=int, default=0)
     p.add_argument("--camera", default="photoneo", help="BOP camera suffix ('' for single-camera datasets)")
     p.add_argument("--mask", choices=["sam6d", "gt"], default="sam6d")
-    p.add_argument("--rank", type=int, default=0, help="which detection (by score) or GT instance (by visibility)")
+    p.add_argument("--rank", type=int, default=0,
+                   help="which pose (SAM-6D: best supported first) or GT instance (by visibility)")
+    p.add_argument("--masks", type=int, default=6, help="SAM-6D detections to try before ranking the poses")
     p.add_argument("--features", choices=["fused", "visual", "geometric"], default="fused")
     p.add_argument("--dino", default="dinov2_vitg14")
     p.add_argument("--views", type=int, default=162, choices=[12, 42, 162, 642])
@@ -89,17 +91,28 @@ def main() -> None:
         from freeze.segmentation import gt_mask
         if not gts:
             raise SystemExit("no ground truth for this object in this image")
-        det = gt_mask(gts, a.rank)
+        dets = [gt_mask(gts, a.rank)]
     else:
         from freeze.segmentation import Sam6dSegmenter, render_ism_templates
         tpl = render_ism_templates(obj, Path(a.cache) / dataset.name / f"ism_templates_obj_{a.obj:06d}")
         dets = Sam6dSegmenter(cfg.device)(obj, scene, tpl)
         if not dets:
             raise SystemExit("SAM-6D returned no detection")
-        det = dets[a.rank]
-    print(f"[segment] mask with {int(det.mask.sum())} px, score {det.score:.3f}")
-
-    res = estimate_pose(scene, det.mask, feats, cfg, models)
+        dets = dets[:max(a.masks, a.rank + 1)]
+    results, used = [], []
+    for i, d in enumerate(dets):
+        try:
+            results.append(estimate_pose(scene, d.mask, feats, cfg, models))
+        except RuntimeError as e:
+            print(f"[segment] mask {i} skipped: {e}")
+            continue
+        used.append(d)
+        print(f"[segment] mask {i}: {int(d.mask.sum())} px, mask score {d.score:.3f}, pose support {results[-1].support:.3f}")
+    order = select_poses(results, len(results), cfg.nms_distance * obj.diameter)
+    pick = 0 if a.mask == "gt" else a.rank
+    if pick >= len(order):
+        raise SystemExit(f"only {len(order)} distinct poses found")
+    res, det = results[order[pick]], used[order[pick]]
     total = time.time() - t_start
     k = [h.trial for h in res.ransac.candidates].index(res.ransac.best.trial)
     print(f"[ransac ] {res.ransac.trials} trials, {len(res.fits)} candidates; accepted number {k + 1} by matches "
@@ -109,7 +122,7 @@ def main() -> None:
     print("[pose   ] model -> camera (metres):\n", res.T)
 
     report = {"object": a.obj, "scene": a.scene, "image": a.image, "camera": a.camera, "mask": a.mask,
-              "rank": a.rank, "mask_score": det.score, "features": cfg.features, "dino": cfg.dino_model, "T_model_to_camera_m": res.T.tolist(), "T_ransac_m": res.T_ransac.tolist(),
+              "rank": a.rank, "mask_score": det.score, "pose_support": round(res.support, 4), "masks_tried": len(dets), "features": cfg.features, "dino": cfg.dino_model, "T_model_to_camera_m": res.T.tolist(), "T_ransac_m": res.T_ransac.tolist(),
               "ransac": {"trials": res.ransac.trials, "inliers": res.ransac.best.inliers, "matches": len(res.matches)},
               "candidates": [{"inliers": h.inliers, "explained": round(f, 4), "accepted": i == k}
                              for i, (h, f) in enumerate(zip(res.ransac.candidates, res.fits))],
@@ -139,7 +152,7 @@ def main() -> None:
     Image.fromarray(overlay(scene.rgb, scene.K, feats.points, res.T, obj.diameter, det.mask, T_gt)).save(out / "overlay.png")
     hist = res.ransac.history
     np.savez_compressed(
-        out / "trace.npz", model_points=feats.points, scene_points=res.scene_points, matches=res.matches,
+        out / "trace.npz", model_points=feats.points, scene_points=res.target.points, matches=res.matches,
         ransac_inliers=res.ransac.inliers, ransac_T=np.array([h.T for h in hist]),
         ransac_trial=np.array([h.trial for h in hist]), ransac_count=np.array([h.inliers for h in hist]),
         ransac_best_trial=res.ransac.best.trial, ransac_refit=res.T_ransac,

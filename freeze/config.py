@@ -62,6 +62,11 @@ class Config:
     candidate_angle: float = 25.0      # degrees by which candidates must differ in rotation
     explained_distance: float = 0.03   # candidates are ranked by the share of target points this
                                        # close to the posed model, as a fraction of the diameter
+    flip_top: int = 3                  # also try this many of the best poses turned by 180 degrees
+                                       # about each principal axis (0 turns this off)
+    refine: bool = True                # False: return the RANSAC pose, without candidates or ICP
+    nms_distance: float = 0.3          # poses from different masks closer than this many diameters
+                                       # are the same instance
     icp_iters: int = 30
     icp_distance: float = 0.05         # ICP correspondence cut-off, fraction of the diameter
     icp_tolerance: float = 1e-6

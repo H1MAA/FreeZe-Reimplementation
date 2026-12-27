@@ -180,10 +180,27 @@ def icp(model: np.ndarray, scene: np.ndarray, T0: np.ndarray, max_distance: floa
     return IcpResult(T, iterates, rmse, fit)
 
 
+def _vote_translation(R: np.ndarray, src: np.ndarray, dst: np.ndarray, threshold: float, rng: np.random.Generator,
+                      samples: int = 400) -> np.ndarray:
+    """The pose with rotation R whose translation agrees with the most matches."""
+    t = dst - src @ R.T
+    centres = t[rng.choice(len(t), min(samples, len(t)), replace=False)]
+    votes = cKDTree(t).query_ball_point(centres, threshold, return_length=True)
+    near = np.linalg.norm(t - centres[int(np.argmax(votes))], axis=1) < threshold
+    T = np.eye(4)
+    T[:3, :3], T[:3, 3] = R, t[near].mean(0)
+    return T
+
+
+def _same_pose(A: np.ndarray, B: np.ndarray, max_angle: float, max_shift: float) -> bool:
+    return (np.sum(A[:3, :3] * B[:3, :3]) >= 1 + 2 * np.cos(np.radians(max_angle))
+            and np.linalg.norm(A[:3, 3] - B[:3, 3]) < max_shift)
+
+
 def refine_and_select(rs: RansacResult, src: np.ndarray, dst: np.ndarray, normals: np.ndarray, scene: np.ndarray,
                       inlier_distance: float, icp_distance: float, explained_distance: float, iters: int = 30,
-                      tolerance: float = 1e-6, model: np.ndarray | None = None
-                      ) -> tuple[RansacResult, IcpResult, list[float]]:
+                      tolerance: float = 1e-6, model: np.ndarray | None = None, flip_top: int = 0, seed: int = 0,
+                      coarse_points: int = 1000, final_top: int = 3) -> tuple[RansacResult, IcpResult, list[float]]:
     """Refine every RANSAC candidate with ICP and keep the one that explains the scene best.
 
     The most-matched hypothesis is not always the right one: on parts whose visible side looks
@@ -191,21 +208,57 @@ def refine_and_select(rs: RansacResult, src: np.ndarray, dst: np.ndarray, normal
     What separates the two is a small set of measured points that only the true pose accounts for,
     so candidates are scored by the share of `scene` within `explained_distance` of the posed model.
 
+    When the matches favour a flip strongly, the true pose may not be among the candidates at all.
+    So the best `flip_top` refined poses are also tried turned by 180 degrees about each principal
+    axis of the model, with the translation that agrees with the most matches.
+
+    To keep this affordable, every candidate is first refined on at most `coarse_points` of the
+    scene, but scored on all of it, since the telling points are few. The best `final_top` then get
+    ICP on the whole scene.
+
     `src`, `dst` are the matched points RANSAC used. `model` with its `normals` are the object's
     points for ICP (default `src`). Returns the RANSAC result restated for the accepted candidate,
     its ICP result, and the score of every candidate, in the order of `rs.candidates`.
     """
     model = src if model is None else model
     tree = cKDTree(model)
-    fits, refined = [], []
-    for h in rs.candidates:
-        T0, inl = _refit(h.T, src, dst, inlier_distance)
-        ic = icp(model, scene, T0, icp_distance, iters, tolerance, normals, tree)
-        d, _ = tree.query((scene - ic.T[:3, 3]) @ ic.T[:3, :3], distance_upper_bound=explained_distance)
-        fits.append(float(np.isfinite(d).mean()))
+    candidates, fits, refined = list(rs.candidates), [], []
+
+    rng = np.random.default_rng(seed)
+    single = len(candidates) == 1 and flip_top == 0
+    coarse = scene if single or len(scene) <= coarse_points else scene[rng.choice(len(scene), coarse_points, replace=False)]
+
+    def explained(T: np.ndarray) -> float:
+        d, _ = tree.query((scene - T[:3, 3]) @ T[:3, :3], distance_upper_bound=explained_distance)
+        return float(np.isfinite(d).mean())
+
+    def refine(T0: np.ndarray, inl: np.ndarray) -> None:
+        ic = icp(model, coarse, T0, icp_distance, iters, tolerance if single else 1e-4, normals, tree)
+        fits.append(explained(ic.T))
         refined.append((T0, inl, ic))
-    k = int(np.argmax(fits))                       # ties go to the candidate with more matches
+
+    for h in rs.candidates:
+        refine(*_refit(h.T, src, dst, inlier_distance))
+    if flip_top > 0:
+        axes = np.linalg.svd(model - model.mean(0), full_matrices=False)[2]
+        starts = [refined[i][2].T for i in np.argsort(-np.array(fits), kind="stable")[:flip_top]]
+        for start in starts:
+            for a in axes:
+                T0 = _vote_translation(start[:3, :3] @ (2 * np.outer(a, a) - np.eye(3)), src, dst, inlier_distance, rng)
+                if any(_same_pose(T0, r[2].T, 10.0, inlier_distance) for r in refined):
+                    continue                       # already refined
+                inl = np.linalg.norm(transform(T0, src) - dst, axis=1) < inlier_distance
+                candidates.append(Hypothesis(rs.trials + len(candidates), T0, int(inl.sum())))
+                refine(T0, inl)
+    if not single:
+        for i in np.argsort(-np.array(fits), kind="stable")[:final_top]:
+            T0, inl, ic = refined[i]
+            full = icp(model, scene, ic.T, icp_distance, iters - len(ic.iterates), tolerance, normals, tree)
+            if full.iterates:
+                full.iterates = ic.iterates + full.iterates
+                refined[i], fits[i] = (T0, inl, full), explained(full.T)
+    k = int(np.argmax(fits))                       # ties go to the earlier candidate
     T0, inl, ic = refined[k]
     seen = {h.trial for h in rs.history}
-    history = sorted(rs.history + [h for h in rs.candidates if h.trial not in seen], key=lambda h: h.trial)
-    return RansacResult(T0, inl, rs.candidates[k], rs.trials, history, rs.candidates), ic, fits
+    history = sorted(rs.history + [h for h in candidates if h.trial not in seen], key=lambda h: h.trial)
+    return RansacResult(T0, inl, candidates[k], rs.trials, history, candidates), ic, fits
