@@ -28,8 +28,10 @@ class Config:
 
     # Scene (online) side
     n_scene_points: int = 1000         # paper: M = 1K points on the segmented target
-    outlier_radius: float = 0.5        # ours, from the competition code: drop scene points
-                                       # farther than 0.5 x diameter from the median point
+    outlier_radius: float = 1.0        # ours: drop scene points farther than this many diameters
+                                       # from the median point. No two points of the object are
+                                       # more than 1 diameter apart, so none of its own points go;
+                                       # the competition code used 0.5, which cut off thin flanges
     mask_background: bool = True       # ours: black out pixels outside the mask before DINOv2,
                                        # so scene crops look like the black-background renders
 
@@ -55,6 +57,11 @@ class Config:
     ransac_inlier: float = 0.05        # inlier distance, as a fraction of the diameter
     ransac_edge_ratio: float = 0.9     # triplet check: model and scene edge lengths must agree
     ransac_confidence: float = 0.999
+    ransac_min_trials: int = 40_000    # keep sampling past the early stop, to find other candidates
+    pose_candidates: int = 20          # hypotheses refined with ICP (paper: "several")
+    candidate_angle: float = 25.0      # degrees by which candidates must differ in rotation
+    explained_distance: float = 0.03   # candidates are ranked by the share of target points this
+                                       # close to the posed model, as a fraction of the diameter
     icp_iters: int = 30
     icp_distance: float = 0.05         # ICP correspondence cut-off, fraction of the diameter
     icp_tolerance: float = 1e-6

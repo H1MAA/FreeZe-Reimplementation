@@ -40,24 +40,49 @@ class RansacResult:
     best: Hypothesis
     trials: int
     history: list[Hypothesis] = field(default_factory=list)   # in the order tried
+    candidates: list[Hypothesis] = field(default_factory=list)  # most inliers first, best included
+
+
+def _refit(T: np.ndarray, src: np.ndarray, dst: np.ndarray, threshold: float) -> tuple[np.ndarray, np.ndarray]:
+    """Least-squares fit on the inliers of T. Returns (refitted T, inlier mask of the original T)."""
+    inl = np.linalg.norm(transform(T, src) - dst, axis=1) < threshold
+    return (kabsch(src[inl], dst[inl]) if inl.sum() >= 3 else T), inl
+
+
+def _distinct(hyps: list[Hypothesis], n: int, min_angle: float) -> list[Hypothesis]:
+    """The n hypotheses with the most inliers whose rotations differ by at least min_angle degrees."""
+    out: list[Hypothesis] = []
+    max_trace = 1 + 2 * np.cos(np.radians(min_angle))
+    for h in sorted(hyps, key=lambda h: -h.inliers):
+        if all(np.sum(h.T[:3, :3] * o.T[:3, :3]) <= max_trace for o in out):
+            out.append(h)
+            if len(out) == n:
+                break
+    return out
 
 
 def ransac(src: np.ndarray, dst: np.ndarray, threshold: float, iters: int = 100_000, batch: int = 2_000,
-           edge_ratio: float = 0.9, confidence: float = 0.999, seed: int = 0, keep_first: int = 24) -> RansacResult:
+           edge_ratio: float = 0.9, confidence: float = 0.999, seed: int = 0, keep_first: int = 24,
+           n_candidates: int = 1, min_angle: float = 25.0, min_trials: int = 0) -> RansacResult:
     """Correspondence RANSAC on paired points src[i] <-> dst[i].
 
     Hypotheses come from 3 random correspondences, after a pairwise edge-length check (as in
     Open3D's CorrespondenceCheckerBasedOnEdgeLength). The number of trials adapts to the best
     inlier ratio for the requested confidence. `history` keeps the first `keep_first` valid
     hypotheses and every new best, in the order they were tried.
+
+    `candidates` holds up to `n_candidates` hypotheses that differ by at least `min_angle` degrees,
+    for `refine_and_select`. The early stop only knows how sure we are of the leading hypothesis, so
+    `min_trials` keeps sampling long enough for a pose with fewer matches to turn up as well.
     """
     rng = np.random.default_rng(seed)
     K = len(src)
     src32, dst32 = src.astype(np.float32), dst.astype(np.float32)
     best: Hypothesis | None = None
     history: list[Hypothesis] = []
+    pool: list[Hypothesis] = []
     needed, tried, valid_seen = iters, 0, 0
-    while tried < min(iters, needed):
+    while tried < min(iters, max(needed, min_trials)):
         n = min(batch, iters - tried)
         idx = rng.integers(0, K, size=(n, 3))
         ok = (idx[:, 0] != idx[:, 1]) & (idx[:, 0] != idx[:, 2]) & (idx[:, 1] != idx[:, 2])
@@ -80,15 +105,17 @@ def ransac(src: np.ndarray, dst: np.ndarray, threshold: float, iters: int = 100_
                 if is_best:
                     best = h
                 valid_seen += 1
+                if n_candidates > 1:
+                    pool.append(h)
         tried += n
         if best is not None and best.inliers >= 3:
             w = best.inliers / K
             needed = int(np.ceil(np.log(1 - confidence) / np.log(max(1 - w ** 3, 1e-12))))
     if best is None:
         raise RuntimeError("RANSAC found no valid hypothesis")
-    inl = np.linalg.norm(transform(best.T, src) - dst, axis=1) < threshold
-    T = kabsch(src[inl], dst[inl]) if inl.sum() >= 3 else best.T
-    return RansacResult(T, inl, best, tried, history)
+    T, inl = _refit(best.T, src, dst, threshold)
+    candidates = _distinct(pool, n_candidates, min_angle) if n_candidates > 1 else [best]
+    return RansacResult(T, inl, best, tried, history, candidates)
 
 
 @dataclass
@@ -121,7 +148,7 @@ def _point_to_plane_step(p: np.ndarray, n: np.ndarray, s: np.ndarray) -> np.ndar
 
 
 def icp(model: np.ndarray, scene: np.ndarray, T0: np.ndarray, max_distance: float, iters: int = 30,
-        tolerance: float = 1e-6, model_normals: np.ndarray | None = None) -> IcpResult:
+        tolerance: float = 1e-6, model_normals: np.ndarray | None = None, tree: cKDTree | None = None) -> IcpResult:
     """ICP of `model` onto `scene`, starting from T0.
 
     Point-to-plane (Chen and Medioni, the ICP the paper cites) when model normals are given,
@@ -130,10 +157,12 @@ def icp(model: np.ndarray, scene: np.ndarray, T0: np.ndarray, max_distance: floa
     drag hidden back-face points onto the visible surface. `fitness` is the fraction of scene
     points paired.
     """
+    # The model is searched in its own frame, so its tree is built once: a rigid motion does not
+    # change which model point is nearest.
+    tree = cKDTree(model) if tree is None else tree
     T, iterates, rmse, fit = T0.copy(), [], np.inf, 0.0
     for _ in range(iters):
-        moved = transform(T, model)
-        d, j = cKDTree(moved).query(scene, distance_upper_bound=max_distance)
+        d, j = tree.query((scene - T[:3, 3]) @ T[:3, :3], distance_upper_bound=max_distance)
         keep = np.isfinite(d)
         if keep.sum() < 6:
             break
@@ -141,7 +170,7 @@ def icp(model: np.ndarray, scene: np.ndarray, T0: np.ndarray, max_distance: floa
             T_new = kabsch(model[j[keep]], scene[keep])
         else:
             n = model_normals[j[keep]] @ T[:3, :3].T
-            T_new = _point_to_plane_step(moved[j[keep]], n, scene[keep]) @ T
+            T_new = _point_to_plane_step(transform(T, model[j[keep]]), n, scene[keep]) @ T
         rmse, fit = float(np.sqrt((d[keep] ** 2).mean())), float(keep.mean())
         delta = np.abs(T_new - T).max()
         T = T_new
@@ -149,3 +178,34 @@ def icp(model: np.ndarray, scene: np.ndarray, T0: np.ndarray, max_distance: floa
         if delta < tolerance:
             break
     return IcpResult(T, iterates, rmse, fit)
+
+
+def refine_and_select(rs: RansacResult, src: np.ndarray, dst: np.ndarray, normals: np.ndarray, scene: np.ndarray,
+                      inlier_distance: float, icp_distance: float, explained_distance: float, iters: int = 30,
+                      tolerance: float = 1e-6, model: np.ndarray | None = None
+                      ) -> tuple[RansacResult, IcpResult, list[float]]:
+    """Refine every RANSAC candidate with ICP and keep the one that explains the scene best.
+
+    The most-matched hypothesis is not always the right one: on parts whose visible side looks
+    alike under a flip, wrong matches agree with each other and the flip collects more of them.
+    What separates the two is a small set of measured points that only the true pose accounts for,
+    so candidates are scored by the share of `scene` within `explained_distance` of the posed model.
+
+    `src`, `dst` are the matched points RANSAC used. `model` with its `normals` are the object's
+    points for ICP (default `src`). Returns the RANSAC result restated for the accepted candidate,
+    its ICP result, and the score of every candidate, in the order of `rs.candidates`.
+    """
+    model = src if model is None else model
+    tree = cKDTree(model)
+    fits, refined = [], []
+    for h in rs.candidates:
+        T0, inl = _refit(h.T, src, dst, inlier_distance)
+        ic = icp(model, scene, T0, icp_distance, iters, tolerance, normals, tree)
+        d, _ = tree.query((scene - ic.T[:3, 3]) @ ic.T[:3, :3], distance_upper_bound=explained_distance)
+        fits.append(float(np.isfinite(d).mean()))
+        refined.append((T0, inl, ic))
+    k = int(np.argmax(fits))                       # ties go to the candidate with more matches
+    T0, inl, ic = refined[k]
+    seen = {h.trial for h in rs.history}
+    history = sorted(rs.history + [h for h in rs.candidates if h.trial not in seen], key=lambda h: h.trial)
+    return RansacResult(T0, inl, rs.candidates[k], rs.trials, history, rs.candidates), ic, fits

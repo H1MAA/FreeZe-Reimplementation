@@ -44,11 +44,11 @@ The method also depends on the work of others, credited in [Acknowledgements](#a
 | GeDi descriptors at 30% and 40% of the object's diameter (2 x 32-d) | Done | as in the paper; 3DMatch checkpoint |
 | Fusion: each descriptor L2-normalised, then concatenated (128-d) | Done | as in the paper |
 | Segmentation of the target object | Done | SAM-6D's Instance Segmentation Model, one of the paper's two mask sources; ground-truth masks also supported |
-| 1,000 target points from the masked depth image | Done | as in the paper; outlier points beyond half a diameter are dropped |
+| 1,000 target points from the masked depth image | Done | as in the paper; points more than one diameter from the median point are dropped, which can only remove points that are not on the object |
 | Nearest-neighbour matching, model to scene | Done | |
-| RANSAC on the matches | Done | 3-point samples with an edge-length check; written in NumPy so every hypothesis can be recorded |
-| ICP refinement | Done | point-to-plane; the paper refines several RANSAC candidates, this code refines the best one |
-| Symmetry-aware refinement | Not implemented | the paper's last stage, which fixes flips about an object's symmetry axes |
+| RANSAC on the matches | Done | 3-point samples with an edge-length check; keeps up to 20 candidates that differ by at least 25 degrees. Written in NumPy so every hypothesis can be recorded |
+| ICP refinement | Done | point-to-plane, on every candidate (the paper also refines several); the pose that explains the largest share of the measured points is kept |
+| Symmetry-aware refinement | Not implemented | the paper's last stage, which chooses between poses that are equivalent under the object's symmetries |
 | Other mask sources (CNOS, FastSAM) | Not implemented | |
 | Evaluation on the BOP benchmark | Not yet run | see [Evaluation](#evaluation) |
 
@@ -115,7 +115,7 @@ No benchmark evaluation has been run yet, so there are no accuracy numbers to re
 - **Synthetic end-to-end test** (`FREEZE_E2E=1 python -m pytest -q tests/test_synthetic_e2e.py`): the CAD model is rendered at known poses and the pipeline recovers them to within about 0.1 degrees and 0.3 mm. This checks that the two sides of the pipeline agree on frames, units and crops, not how the method handles real images.
 ![Input crop, the CAD model, and the estimated pose](docs/figures/triptych-success.png)
 
-*One correct estimate, chosen for illustration (one of 3 correct out of 5 instances with ground-truth masks): the input crop, the CAD model, and the model's points at the estimated pose (green) with the ground-truth outline (orange). A typical failure, a 180 degree flip, is in [`docs/figures/overlay-failure.png`](docs/figures/overlay-failure.png). Image: Industrial Plenoptic Dataset (IPD) by Intrinsic, Kalra et al., CVPR 2024, CC BY 4.0.*
+*One correct estimate from the first full GPU run, chosen for illustration (one of 3 correct out of 5 instances with ground-truth masks): the input crop, the CAD model, and the model's points at the estimated pose (green) with the ground-truth outline (orange). A typical failure, a 180 degree flip, is in [`docs/figures/overlay-failure.png`](docs/figures/overlay-failure.png). Image: Industrial Plenoptic Dataset (IPD) by Intrinsic, Kalra et al., CVPR 2024, CC BY 4.0.*
 
 - **Check on real data, full configuration** (RTX 3090; DINOv2 ViT-g; object 0 in the example image, IPD validation scene 000012). An estimate counts as correct when its average point distance (ADD) is under 10% of the object's diameter.
 
@@ -126,9 +126,21 @@ No benchmark evaluation has been run yet, so there are no accuracy numbers to re
   | ground truth, 5 most visible instances | visual only | 2 of 5 |
   | SAM-6D, 3 best detections | fused | 0 of 3 |
 
-  Most misses are 180 degree flips that keep the object's visible face in place, which is the error the paper's symmetry-aware refinement (not implemented here) is designed to correct. SAM-6D's two best detections were the two most visible instances, and their poses show the same flips as with ground-truth masks; its third detection was a different part. With DINOv2 ViT-S on a 6 GB laptop GPU the ground-truth-mask results were the same counts. One image and a handful of instances is a check that the pipeline works, not an evaluation.
+  These numbers are from the first full run (commit `0edca7f`), before the change described below. Most misses are 180 degree flips that keep the object's visible face in place. SAM-6D's two best detections were the two most visible instances, and their poses show the same flips as with ground-truth masks; its third detection was a different part. With DINOv2 ViT-S on a 6 GB laptop GPU the ground-truth-mask results were the same counts. One image and a handful of instances is a check that the pipeline works, not an evaluation.
 
   Timing on the RTX 3090: about 25 seconds per image with ground-truth masks and 50 seconds with SAM-6D, most of it loading the networks. The object's features (162 renders through DINOv2 ViT-g, then GeDi) take about 75 seconds to compute once and are then cached.
+
+- **What caused the flips, and the change.** The bracket's visible face looks the same after a flip, so only a few measured points, on the edge of its flange, tell the two poses apart. Two choices in this code lost that evidence. An outlier filter dropped points farther than half a diameter from the centre, which removed most of those points: 154 of 202 on one instance and 185 of 195 on another. And only the hypothesis with the most matches was refined, which was the flip. Now the filter keeps every point that can belong to the object, and up to 20 candidates are refined and compared by how much of the measured surface they explain.
+
+  Re-running the pose solver on the feature matches saved from that run, with ground-truth masks and 11 new random seeds for each of the 5 instances:
+
+  | Features | Before (5 instances) | After (55 attempts) |
+  |---|---|---|
+  | fused | 3 of 5 | 49 of 55 (89%) |
+  | geometric only | 3 of 5 | 44 of 55 (80%) |
+  | visual only | 2 of 5 | 43 of 55 (78%) |
+
+  This is the same image the problem was found on, and the features were not recomputed with the new filter, so it shows the cause was found rather than how well the method does in general. The remaining misses are mostly cases where the true pose never became a candidate. Refining 20 candidates takes about 3 seconds per object on a laptop CPU.
 
 To repeat these checks with the full configuration, in one go:
 
@@ -145,6 +157,7 @@ A BOP evaluation, with results next to the paper's and the exact commands that p
 The design follows the team's competition entry; the files are new. Differences worth knowing:
 
 - The competition code reduced the object's and the scene's visual features with two separately fitted PCAs, so their 64-d spaces did not correspond. Here the scene reuses the PCA fitted on the object.
+- The competition code dropped target points farther than half a diameter from the median point and refined a single RANSAC hypothesis. Both caused flipped poses here and were changed (see [Evaluation](#evaluation)).
 - The symmetry stage existed in the competition code but was disabled for the competition run. It is not included here.
 - One segmentation backend (SAM-6D) instead of two, and no ROS 2 or Docker code.
 - GeDi's neighbour search uses SciPy instead of Open3D's ML operators, which removes a dependency on a specific PyTorch build.

@@ -101,7 +101,9 @@ def main() -> None:
 
     res = estimate_pose(scene, det.mask, feats, cfg, models)
     total = time.time() - t_start
-    print(f"[ransac ] {res.ransac.trials} trials, best {res.ransac.best.inliers}/{len(res.matches)} inliers")
+    k = [h.trial for h in res.ransac.candidates].index(res.ransac.best.trial)
+    print(f"[ransac ] {res.ransac.trials} trials, {len(res.fits)} candidates; accepted number {k + 1} by matches "
+          f"({res.ransac.best.inliers}/{len(res.matches)}), explaining {res.fits[k]:.1%} of the target")
     print(f"[icp    ] {len(res.icp.iterates)} iterations, fitness {res.icp.fitness:.2f}, rmse {res.icp.rmse * 1e3:.2f} mm")
     np.set_printoptions(precision=4, suppress=True)
     print("[pose   ] model -> camera (metres):\n", res.T)
@@ -109,6 +111,8 @@ def main() -> None:
     report = {"object": a.obj, "scene": a.scene, "image": a.image, "camera": a.camera, "mask": a.mask,
               "rank": a.rank, "mask_score": det.score, "features": cfg.features, "dino": cfg.dino_model, "T_model_to_camera_m": res.T.tolist(), "T_ransac_m": res.T_ransac.tolist(),
               "ransac": {"trials": res.ransac.trials, "inliers": res.ransac.best.inliers, "matches": len(res.matches)},
+              "candidates": [{"inliers": h.inliers, "explained": round(f, 4), "accepted": i == k}
+                             for i, (h, f) in enumerate(zip(res.ransac.candidates, res.fits))],
               "icp": {"iterations": len(res.icp.iterates), "fitness": res.icp.fitness, "rmse_m": res.icp.rmse},
               "timings_s": {**{k: round(v, 2) for k, v in res.timings.items()}, "total_incl_offline": round(total, 2)},
               "hardware": hardware(), "git": git_state(), "config": cfg.to_dict()}
@@ -139,7 +143,7 @@ def main() -> None:
         ransac_inliers=res.ransac.inliers, ransac_T=np.array([h.T for h in hist]),
         ransac_trial=np.array([h.trial for h in hist]), ransac_count=np.array([h.inliers for h in hist]),
         ransac_best_trial=res.ransac.best.trial, ransac_refit=res.T_ransac,
-        icp=np.array(res.icp.iterates).reshape(-1, 4, 4), final=res.T,
+        icp=np.array(res.icp.iterates).reshape(-1, 4, 4), final=res.T, mask=det.mask,
         meta=np.array([json.dumps({"scene": f"ipd/{a.split}/{a.scene}/{a.image:06d}/{a.camera}",
                                    "object": f"obj_{a.obj:06d}", **report["git"]})]))
     print(f"[output ] {out}")

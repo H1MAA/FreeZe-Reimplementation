@@ -12,7 +12,7 @@ from .data import SceneImage
 from .fusion import select
 from .geometry import backproject, remove_far_points
 from .offline import ObjectFeatures
-from .registration import IcpResult, RansacResult, icp, match, ransac
+from .registration import IcpResult, RansacResult, match, ransac, refine_and_select
 
 
 @dataclass
@@ -22,8 +22,9 @@ class PoseResult:
     scene_points: np.ndarray       # (M, 3) sampled target points, camera frame
     scene_support: np.ndarray      # all cleaned target points, camera frame
     matches: np.ndarray            # (N, 2) [model_index, scene_index]
-    ransac: RansacResult
+    ransac: RansacResult           # restated for the accepted candidate
     icp: IcpResult
+    fits: list[float]              # share of target points explained, per ransac.candidates
     timings: dict = field(default_factory=dict)
 
 
@@ -80,11 +81,14 @@ def estimate_pose(scene: SceneImage, mask: np.ndarray, obj: ObjectFeatures, cfg:
     pairs = match(model_desc, scene_desc)
     src, dst = obj.points[pairs[:, 0]].astype(np.float64), sample[pairs[:, 1]]
     rs = ransac(src, dst, cfg.ransac_inlier * obj.diameter, cfg.ransac_iters, cfg.ransac_batch,
-                cfg.ransac_edge_ratio, cfg.ransac_confidence, cfg.seed)
+                cfg.ransac_edge_ratio, cfg.ransac_confidence, cfg.seed, n_candidates=cfg.pose_candidates,
+                min_angle=cfg.candidate_angle, min_trials=cfg.ransac_min_trials)
     t["match_ransac"] = time.time() - t0
 
     t0 = time.time()
-    ic = icp(obj.points.astype(np.float64), support, rs.T, cfg.icp_distance * obj.diameter,
-             cfg.icp_iters, cfg.icp_tolerance, obj.normals.astype(np.float64))
+    rs, ic, fits = refine_and_select(
+        rs, src, dst, obj.normals.astype(np.float64), support, cfg.ransac_inlier * obj.diameter,
+        cfg.icp_distance * obj.diameter, cfg.explained_distance * obj.diameter, cfg.icp_iters, cfg.icp_tolerance,
+        model=obj.points.astype(np.float64))
     t["icp"] = time.time() - t0
-    return PoseResult(ic.T, rs.T, sample, support, pairs, rs, ic, t)
+    return PoseResult(ic.T, rs.T, sample, support, pairs, rs, ic, fits, t)
